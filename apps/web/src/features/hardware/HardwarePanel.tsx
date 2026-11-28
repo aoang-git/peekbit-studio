@@ -21,6 +21,7 @@ interface HardwarePanelProps {
   onBack: () => void;
   onReconnectSerial: () => void;
   onConfirmBootPort: () => void;
+  onCancelBootPort: () => void;
   onFlashLocalUfs2: (file: File) => void;
   onFirmwarePlaceholderClick: (fw: FirmwareCatalogItem) => void;
 }
@@ -34,6 +35,7 @@ export function HardwarePanel({
   onBack,
   onReconnectSerial,
   onConfirmBootPort,
+  onCancelBootPort,
   onFlashLocalUfs2,
   onFirmwarePlaceholderClick,
 }: HardwarePanelProps) {
@@ -225,10 +227,20 @@ export function HardwarePanel({
                 <i style={{ width: `${session.flashProgress.percent}%` }} />
               </div>
               {session.waitingBootPort && (
-                <button className="btn sm primary" onClick={onConfirmBootPort}>
-                  <RefreshCw className="ic" style={{ width: 13, height: 13 }} />
-                  选择 Bootloader 串口继续烧录
-                </button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button className="btn sm primary" style={{ flex: 1 }} onClick={onConfirmBootPort}>
+                      <RefreshCw className="ic" style={{ width: 13, height: 13 }} />
+                      选择 Bootloader 串口
+                    </button>
+                    <button className="btn sm ghost" onClick={onCancelBootPort}>
+                      取消
+                    </button>
+                  </div>
+                  <div className="muted" style={{ fontSize: 11, lineHeight: 1.45 }}>
+                    首次刷机需手动授权一次 Bootloader 串口；授权成功后，后续刷机将自动重连。
+                  </div>
+                </div>
               )}
             </div>
           )}

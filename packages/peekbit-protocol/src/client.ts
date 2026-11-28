@@ -824,6 +824,7 @@ export class PeekBitClient {
     options: {
       expectedBoard?: BoardManifest;
       onProgress?: (p: FlashProgress) => void;
+      onAutoConnectBootloader?: () => Promise<boolean>;
       onWaitBootloaderPort?: () => Promise<void>;
     } = {},
   ): Promise<{ pkg: Ufs2Package; warnings: string[] }> {
@@ -852,19 +853,31 @@ export class PeekBitClient {
         percent: 8,
         message: '正在请求设备重启进入 Bootloader…',
       });
-      await this.sendChecked(UFW1_CMD.ENTER_BOOT, undefined, 2500);
+      try {
+        await this.sendChecked(UFW1_CMD.ENTER_BOOT, undefined, 2500, false);
+      } catch {
+        // 部分设备在收到 ENTER_BOOT 后会立即复位断开 USB，允许继续进入选口步骤
+      }
 
       if (this.transport.channel === 'webserial') {
         await this.transport.disconnect();
         emit({
-          stage: 'waiting-boot-port',
-          percent: 12,
-          message: '设备已重启为 Bootloader，请点击选择新的 USB Update 串口',
+          stage: 'entering-boot',
+          percent: 10,
+          message: '设备已重启进 Bootloader，正在尝试自动重连已授权串口…',
         });
-        if (!options.onWaitBootloaderPort) {
-          throw new Error('Web Serial 模式需要二次选择 Bootloader 串口');
+        const autoConnected = (await options.onAutoConnectBootloader?.()) ?? false;
+        if (!autoConnected) {
+          emit({
+            stage: 'waiting-boot-port',
+            percent: 12,
+            message: '未检测到已授权的 Bootloader 串口，请点击下方按钮手动授权一次',
+          });
+          if (!options.onWaitBootloaderPort) {
+            throw new Error('Web Serial 模式需要二次选择 Bootloader 串口');
+          }
+          await options.onWaitBootloaderPort();
         }
-        await options.onWaitBootloaderPort();
       }
       session = await this.handshake();
       if (!session.isBootloader) {
@@ -872,20 +885,36 @@ export class PeekBitClient {
       }
     }
 
-    emit({ stage: 'erasing', percent: 18, message: '正在接管 Bootloader 并擦除目标分区…' });
-    await this.sendChecked(UFW1_CMD.TAKEOVER, undefined, 3000);
-    await this.sendChecked(UFW1_CMD.BEGIN, pkg.manifestBytes, 8000);
+    emit({ stage: 'erasing', percent: 18, message: '正在接管 Bootloader 并验证 144 B 签名清单…' });
+    await this.sendChecked(UFW1_CMD.TAKEOVER, undefined, 3000, false);
+    await this.sendChecked(UFW1_CMD.BEGIN, pkg.manifestBytes, 10000, false);
 
     const chunks = sliceUfs2WriteChunks(pkg.bodyBytes);
     let written = 0;
     const total = pkg.bodyBytes.length;
 
     for (const chunk of chunks) {
-      await this.sendChecked(
-        UFW1_CMD.WRITE,
-        buildWritePayload(chunk.offset, chunk.data),
-        4000,
-      );
+      // 首条记录认证后 Boot 会执行扇区擦除，预留 10 s 超时并支持重试
+      let lastErr: unknown;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          await this.sendChecked(
+            UFW1_CMD.WRITE,
+            buildWritePayload(chunk.offset, chunk.data),
+            10000,
+            false,
+          );
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      if (lastErr) {
+        throw new Error(
+          `写入固件分片失败（offset=${chunk.offset}）：${lastErr instanceof Error ? lastErr.message : String(lastErr)}`,
+        );
+      }
       written += chunk.data.length;
       const pct = 20 + Math.round((written / total) * 72);
       emit({
@@ -897,8 +926,8 @@ export class PeekBitClient {
       });
     }
 
-    emit({ stage: 'committing', percent: 95, message: '正在校验签名并提交启动…' });
-    await this.sendChecked(UFW1_CMD.COMMIT, undefined, 8000);
+    emit({ stage: 'committing', percent: 95, message: '正在校验整包 SHA-256 与签名并提交启动…' });
+    await this.sendChecked(UFW1_CMD.COMMIT, undefined, 15000, false);
 
     emit({ stage: 'done', percent: 100, message: '固件烧录完成，设备正在重启进入新固件！' });
     return { pkg, warnings: validation.warnings };

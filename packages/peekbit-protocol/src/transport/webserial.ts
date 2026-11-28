@@ -27,8 +27,45 @@ interface SerialPortLike {
   getInfo(): SerialPortInfoLike;
 }
 
+interface SerialConnectEventLike {
+  target?: SerialPortLike | null;
+  port?: SerialPortLike | null;
+}
+
 interface NavigatorSerialLike {
   requestPort(options?: { filters?: SerialPortFilterLike[] }): Promise<SerialPortLike>;
+  getPorts(): Promise<SerialPortLike[]>;
+  addEventListener?(
+    type: 'connect' | 'disconnect',
+    listener: (ev: SerialConnectEventLike) => void,
+  ): void;
+  removeEventListener?(
+    type: 'connect' | 'disconnect',
+    listener: (ev: SerialConnectEventLike) => void,
+  ): void;
+}
+
+function portMatchesFilter(
+  port: SerialPortLike,
+  filter?: SerialPortFilterLike,
+): boolean {
+  if (!filter) return true;
+  const info = port.getInfo ? port.getInfo() : {};
+  if (filter.usbVendorId !== undefined && info.usbVendorId !== filter.usbVendorId) {
+    return false;
+  }
+  if (filter.usbProductId !== undefined && info.usbProductId !== filter.usbProductId) {
+    return false;
+  }
+  return true;
+}
+
+function portMatchesAnyFilter(
+  port: SerialPortLike,
+  filters: SerialPortFilterLike[],
+): boolean {
+  if (filters.length === 0) return true;
+  return filters.some((f) => portMatchesFilter(port, f));
 }
 
 function getNavigatorSerial(): NavigatorSerialLike | null {
@@ -97,6 +134,127 @@ export class WebSerialTransport implements IPeekBitTransport {
       throw err;
     }
 
+    return this.openPort(selectedPort);
+  }
+
+  /**
+   * 尝试静默连接已授权过的串口（无需用户弹窗）：
+   * - 传入 filter 时按指定 VID/PID 精确匹配（例如 Bootloader PID）
+   * - 未传 filter 时匹配构造函数的默认 filters
+   */
+  async connectAuthorized(
+    filter?: SerialPortFilterLike,
+  ): Promise<TransportPortMeta | null> {
+    const serial = getNavigatorSerial();
+    if (!serial || typeof serial.getPorts !== 'function') {
+      return null;
+    }
+    const ports = await serial.getPorts();
+    const matched = filter
+      ? ports.find((p) => portMatchesFilter(p, filter))
+      : ports.find((p) => portMatchesAnyFilter(p, this.filters));
+    if (!matched) {
+      return null;
+    }
+    if (this.port) {
+      await this.disconnect();
+    }
+    return this.openPortWithRetry(matched, 4, 150);
+  }
+
+  /**
+   * 监听串口重新枚举上线（结合 connect 事件与短周期 getPorts 轮询），
+   * 在超时内自动连接已授权的目标 VID/PID（典型用于 App -> Bootloader 或烧录后重启回 App）。
+   */
+  async waitForAuthorizedPort(
+    filter: SerialPortFilterLike,
+    timeoutMs = 2600,
+  ): Promise<TransportPortMeta | null> {
+    const serial = getNavigatorSerial();
+    if (!serial || typeof serial.getPorts !== 'function') {
+      return null;
+    }
+
+    const tryFind = async (): Promise<SerialPortLike | null> => {
+      try {
+        const ports = await serial.getPorts();
+        return ports.find((p) => portMatchesFilter(p, filter)) ?? null;
+      } catch {
+        return null;
+      }
+    };
+
+    // 先检查是否已上线
+    let targetPort = await tryFind();
+    if (!targetPort) {
+      targetPort = await new Promise<SerialPortLike | null>((resolve) => {
+        let settled = false;
+        let pollTimer: ReturnType<typeof setInterval> | undefined;
+        let expireTimer: ReturnType<typeof setTimeout> | undefined;
+
+        const finish = (port: SerialPortLike | null) => {
+          if (settled) return;
+          settled = true;
+          if (pollTimer !== undefined) clearInterval(pollTimer);
+          if (expireTimer !== undefined) clearTimeout(expireTimer);
+          serial.removeEventListener?.('connect', onConnect);
+          resolve(port);
+        };
+
+        const onConnect = (ev: SerialConnectEventLike) => {
+          const candidate = ev.port ?? ev.target ?? null;
+          if (candidate && portMatchesFilter(candidate, filter)) {
+            finish(candidate);
+            return;
+          }
+          void tryFind().then((found) => {
+            if (found) finish(found);
+          });
+        };
+
+        serial.addEventListener?.('connect', onConnect);
+        pollTimer = setInterval(() => {
+          void tryFind().then((found) => {
+            if (found) finish(found);
+          });
+        }, 120);
+        expireTimer = setTimeout(() => finish(null), timeoutMs);
+      });
+    }
+
+    if (!targetPort) {
+      return null;
+    }
+    if (this.port) {
+      await this.disconnect();
+    }
+    try {
+      return await this.openPortWithRetry(targetPort, 5, 140);
+    } catch {
+      return null;
+    }
+  }
+
+  private async openPortWithRetry(
+    selectedPort: SerialPortLike,
+    maxAttempts: number,
+    delayMs: number,
+  ): Promise<TransportPortMeta> {
+    let lastErr: unknown;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await this.openPort(selectedPort);
+      } catch (err) {
+        lastErr = err;
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, delayMs));
+        }
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('打开已授权串口失败');
+  }
+
+  private async openPort(selectedPort: SerialPortLike): Promise<TransportPortMeta> {
     await selectedPort.open({ baudRate: this.baudRate });
     if (!selectedPort.readable || !selectedPort.writable) {
       await selectedPort.close().catch(() => {});

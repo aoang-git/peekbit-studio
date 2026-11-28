@@ -320,7 +320,7 @@ export function App() {
 
   const handleSelectBoard = async (board: BoardManifest) => {
     setSelectedBoard(board);
-    const hs = await device.connect();
+    const hs = await device.connect(true);
     if (hs?.detectedBoard && hs.detectedBoard.boardId !== board.boardId) {
       showToast(`检测到已连接设备为 ${hs.detectedBoard.displayName}，已自动切换`);
       setSelectedBoard(hs.detectedBoard);
@@ -331,7 +331,7 @@ export function App() {
   };
 
   const handleReconnectSerial = async () => {
-    const hs = await device.connect();
+    const hs = await device.connect(false);
     if (hs && !hs.isBootloader) {
       await hydrateFromDevice();
     }
@@ -669,6 +669,7 @@ export function App() {
           onBack={handleBack}
           onReconnectSerial={() => void handleReconnectSerial()}
           onConfirmBootPort={() => void device.confirmBootloaderPort()}
+          onCancelBootPort={() => device.cancelBootloaderPort()}
           onFlashLocalUfs2={(f) => void handleFlashLocalUfs2(f)}
           onFirmwarePlaceholderClick={(fw) =>
             showToast(`在线固件 ${fw.name} (${fw.version}) 下载源待接入，请先拖入本地 .ufs2 文件测试烧录`)

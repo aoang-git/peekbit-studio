@@ -26,6 +26,12 @@ export interface DeviceSessionState {
   errorText: string | null;
 }
 
+function parseHexId(hex: string | undefined, fallback: number): number {
+  if (!hex) return fallback;
+  const parsed = Number.parseInt(hex.replace(/^0x/i, ''), 16);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 export function useDeviceSession() {
   const transportRef = useRef<IPeekBitTransport | null>(null);
   const clientRef = useRef<PeekBitClient | null>(null);
@@ -72,42 +78,11 @@ export function useDeviceSession() {
     }));
   }, []);
 
-  /**
-   * 双通道连接：优先探测 peekbit-daemon 本地桥接，不在线则降级为 Web Serial 直连
-   */
-  const connect = useCallback(async (): Promise<HandshakeResult | null> => {
-    setState((prev) => ({
-      ...prev,
-      status: 'connecting',
-      statusText: '正在探测设备通道…',
-      errorText: null,
-    }));
-
-    try {
-      if (transportRef.current) {
-        await transportRef.current.disconnect().catch(() => {});
-      }
-
-      const bridgeHealth = await probeLocalBridge();
-      let transport: IPeekBitTransport;
-
-      if (bridgeHealth.ok) {
-        transport = new LocalBridgeTransport();
-      } else {
-        if (!WebSerialTransport.isSupported()) {
-          setState((prev) => ({
-            ...prev,
-            status: 'disconnected',
-            channel: 'none',
-            statusText: '当前浏览器不支持 Web Serial（请使用 Chrome / Edge）',
-            errorText: '浏览器不支持 Web Serial',
-          }));
-          return null;
-        }
-        transport = new WebSerialTransport();
-      }
-
-      const meta = await transport.connect();
+  const finalizeConnectedTransport = useCallback(
+    async (
+      transport: IPeekBitTransport,
+      meta: { label: string },
+    ): Promise<HandshakeResult | null> => {
       const client = new PeekBitClient(transport);
       let handshake: HandshakeResult | null = null;
       let statusText = `已连接 · ${meta.label}`;
@@ -134,19 +109,95 @@ export function useDeviceSession() {
         errorText: null,
       }));
       return handshake;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '连接串口失败';
+    },
+    [],
+  );
+
+  /**
+   * 静默自动重连已授权串口（不弹出浏览器选口框），用于重启回 App 或取消烧录后的恢复
+   */
+  const tryAutoReconnect = useCallback(
+    async (
+      filter?: { usbVendorId?: number; usbProductId?: number },
+      waitMs = 0,
+    ): Promise<HandshakeResult | null> => {
+      if (!WebSerialTransport.isSupported()) return null;
+      const ws = new WebSerialTransport();
+      const meta =
+        waitMs > 0 && filter
+          ? await ws.waitForAuthorizedPort(filter, waitMs)
+          : await ws.connectAuthorized(filter);
+      if (!meta) return null;
+      if (transportRef.current && transportRef.current !== ws) {
+        await transportRef.current.disconnect().catch(() => {});
+      }
+      return finalizeConnectedTransport(ws, meta);
+    },
+    [finalizeConnectedTransport],
+  );
+
+  /**
+   * 双通道连接：优先探测 peekbit-daemon 本地桥接，不在线则降级为 Web Serial 直连
+   * @param preferAuthorized 为 true 时优先静默连接已授权串口，无已授权设备再弹出选择框
+   */
+  const connect = useCallback(
+    async (preferAuthorized = false): Promise<HandshakeResult | null> => {
       setState((prev) => ({
         ...prev,
-        status: 'disconnected',
-        channel: 'none',
-        statusText: msg,
-        handshake: null,
-        errorText: msg,
+        status: 'connecting',
+        statusText: '正在探测设备通道…',
+        errorText: null,
       }));
-      return null;
-    }
-  }, []);
+
+      try {
+        if (transportRef.current) {
+          await transportRef.current.disconnect().catch(() => {});
+        }
+
+        const bridgeHealth = await probeLocalBridge();
+        let transport: IPeekBitTransport;
+        let meta: { label: string } | null = null;
+
+        if (bridgeHealth.ok) {
+          transport = new LocalBridgeTransport();
+          meta = await transport.connect();
+        } else {
+          if (!WebSerialTransport.isSupported()) {
+            setState((prev) => ({
+              ...prev,
+              status: 'disconnected',
+              channel: 'none',
+              statusText: '当前浏览器不支持 Web Serial（请使用 Chrome / Edge）',
+              errorText: '浏览器不支持 Web Serial',
+            }));
+            return null;
+          }
+          const wsTransport = new WebSerialTransport();
+          transport = wsTransport;
+          if (preferAuthorized) {
+            meta = await wsTransport.connectAuthorized();
+          }
+          if (!meta) {
+            meta = await wsTransport.connect();
+          }
+        }
+
+        return await finalizeConnectedTransport(transport, meta);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '连接串口失败';
+        setState((prev) => ({
+          ...prev,
+          status: 'disconnected',
+          channel: 'none',
+          statusText: msg,
+          handshake: null,
+          errorText: msg,
+        }));
+        return null;
+      }
+    },
+    [finalizeConnectedTransport],
+  );
 
   const confirmBootloaderPort = useCallback(async () => {
     const transport = transportRef.current;
@@ -164,11 +215,27 @@ export function useDeviceSession() {
     }
   }, []);
 
+  const cancelBootloaderPort = useCallback(() => {
+    const rejecter = bootPortRejecterRef.current;
+    bootPortResolverRef.current = null;
+    bootPortRejecterRef.current = null;
+    setState((prev) => ({
+      ...prev,
+      waitingBootPort: false,
+      flashProgress: null,
+    }));
+    rejecter?.(new Error('已取消固件烧录'));
+  }, []);
+
   const flashLocalUfs2 = useCallback(
     async (file: File, expectedBoard?: BoardManifest): Promise<string[]> => {
       if (!clientRef.current || !transportRef.current?.isConnected) {
         throw new Error('请先连接设备串口后再刷入 .ufs2 固件');
       }
+      const vid = parseHexId(expectedBoard?.usb.vidHex, 0x36b7);
+      const bootPid = parseHexId(expectedBoard?.usb.pidBootHex, 0xff11);
+      const appPid = parseHexId(expectedBoard?.usb.pidAppHex, 0xff10);
+
       const bytes = new Uint8Array(await file.arrayBuffer());
       setState((prev) => ({
         ...prev,
@@ -187,12 +254,28 @@ export function useDeviceSession() {
               waitingBootPort: p.stage === 'waiting-boot-port',
             }));
           },
+          onAutoConnectBootloader: async () => {
+            const transport = transportRef.current;
+            if (!(transport instanceof WebSerialTransport)) return false;
+            const meta = await transport.waitForAuthorizedPort(
+              { usbVendorId: vid, usbProductId: bootPid },
+              2600,
+            );
+            return meta !== null;
+          },
           onWaitBootloaderPort: () =>
             new Promise<void>((resolve, reject) => {
               bootPortResolverRef.current = resolve;
               bootPortRejecterRef.current = reject;
             }),
         });
+
+        // 烧录完成后设备会重启回 App，自动释放旧 Bootloader 句柄并尝试静默回连新固件
+        if (transportRef.current?.channel === 'webserial') {
+          await transportRef.current.disconnect().catch(() => {});
+          await new Promise((r) => setTimeout(r, 900));
+          await tryAutoReconnect({ usbVendorId: vid, usbProductId: appPid }, 4500);
+        }
         return result.warnings;
       } catch (err) {
         const msg = err instanceof Error ? err.message : '固件烧录失败';
@@ -202,12 +285,16 @@ export function useDeviceSession() {
           waitingBootPort: false,
           errorText: msg,
         }));
+        // 若在等待 Bootloader 期间取消/失败，尝试自动恢复回连 App 串口，避免界面停留在断连态
+        if (!transportRef.current?.isConnected) {
+          void tryAutoReconnect({ usbVendorId: vid, usbProductId: appPid }, 2200);
+        }
         throw err;
       } finally {
         transferBusyRef.current = false;
       }
     },
-    [],
+    [tryAutoReconnect],
   );
 
   const syncAppearance = useCallback(async (payload: SyncAppearancePayload) => {
@@ -361,6 +448,7 @@ export function useDeviceSession() {
     connect,
     disconnect,
     confirmBootloaderPort,
+    cancelBootloaderPort,
     flashLocalUfs2,
     syncAppearance,
     previewBrightness,
