@@ -1,0 +1,18 @@
+{
+  "name": "peekbit-studio",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm --workspace @peekbit/web run dev",
+    "build": "npm --workspace @peekbit/protocol run build && npm --workspace @peekbit/web run build",
+    "test": "npm --workspace @peekbit/protocol run test",
+    "typecheck": "npm --workspace @peekbit/protocol run typecheck && npm --workspace @peekbit/web run typecheck",
+    "arch-guard": "node scripts/arch-guard.mjs",
+    "spec-sync-check": "node scripts/spec-sync-check.mjs",
+    "check": "npm run arch-guard && npm run spec-sync-check && npm run typecheck && npm run test && npm run build"
+  }
+}

@@ -4,17 +4,16 @@
 
 ## 当前状态（2026-11-28）
 
-- **所处阶段**：UI 设计规范定稿与原型评审前（已完成技术栈拍板、浅色极简工作台设计规范编写及固件 Agent Group v2 对齐）。
-- **已冻结选型**：`React 19 + TypeScript + Vite`（纯静态 SPA，零 SSR）+ `Tailwind CSS v4 + shadcn/ui (Radix UI) + Lucide Icons`，优先浅色极简风（Light-Minimalist）；协议与主题对齐固件 `features=0x00003FFF`、`Domain 0 schema 13` 与纯语义 `.pbtheme` v1。
-
-## 启动 M2 前待完成项
-
-1. 交付高保真可交互视觉原型（外观工作台 + 固件烧录/救砖流）并由用户评审通过视觉风格。
-2. 确定初期 `ICloudProvider` 静态 `.ufs2` 清单与对象存储分发地址（兼顾国内/海外 2C2G 服务器访问稳定性）。
+- **所处阶段**：Phase 1（M2a）整体框架、双主题工作台与本地设备操作闭环已完成。
+- **已落地能力**：
+  - 按视觉参考稿更新 [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)（暗色默认 + 暖纸浅色双主题、PLA 橙 `#ff5b1c` 主色、单屏三区工作台）。
+  - 初始化 `peekbit-studio` npm workspace（`packages/peekbit-protocol` + `apps/web`）与自动化守卫（`arch-guard`、`spec-sync-check`）。
+  - `packages/peekbit-protocol` 完成 `BoardRegistry`、`CRC32C`、`COBS`、`UFW1`、`.ufs2` 校验与不跨 `1040 B` 分片、双通道传输（`LocalBridgeTransport` 优先探测 + `WebSerialTransport` 降级）与 `PeekBitClient`（握手、校时、外观同步、亮度预览、两步 Bootloader `.ufs2` 烧录/救砖），100% 通过 `PROTOCOL_VECTORS.json` 全部黄金测试向量。
+  - `apps/web` 完成 1:1 三区工作台 UI（`01 · Hardware` 硬件选择/连接/本地 `.ufs2` 拖拽烧录、`02 · Community` 占位展示、`03 · 资源管理` 底部控制台与 5 列配置抽屉及实机同步、4 个弹窗壳）。
+- **验证状态**：`npm run check`（`arch-guard` + `spec-sync-check` + `typecheck` + `vitest` 6/6 + `vite build`）全绿。
 
 ## 后续里程碑
 
-- **M2a**：初始化 Vite + `packages/peekbit-protocol`（100% 通过 `PROTOCOL_VECTORS.json` 与 `arch-guard`）、双通道传输与在线/本地 `.ufs2` 烧录及救砖闭环。
-- **M2b**：落地外观工作室、字库/媒体工坊、蜂鸣音效台与 `.pbtheme` 导入导出。
-- **M3**：接入经由 Local Bridge 的「联动」配置页（`Agent_Status_Runtime` + 外部 PC 监控图文向导）。
-- **M4**：待服务器与对象存储方案就绪后接入社区后端 `ICloudProvider`。
+- **Phase 2（M2b）**：落地浏览器端 `SFNT v2` 字库光栅化、`SGPK v3` 16 色量化/RLE 压缩及 `0x70–0x77` 分块读写、蜂鸣器音效台与 `.pbtheme` v1 导入导出。
+- **Phase 3（M3）**：启动 `peekbit-daemon`（C# / .NET 10）开发并打通 `127.0.0.1:17307` Local Bridge 与 Agent / PC 监控联动。
+- **Phase 4（M4）**：确定服务器与对象存储方案后替换社区 `ICloudProvider` 占位实现。

@@ -27,7 +27,7 @@ PeekBit 浅色极简风 Web 创作、烧录与分享平台。跨仓契约位于 
 
 ## 校验命令
 
-- 类型检查、Lint、单测与架构守卫：`TBD`（M2 初始化 `package.json` 后接入 `pnpm check` / `vitest`）。
+- 类型检查、单测、架构守卫与静态构建：`npm run check`（在 `peekbit-studio/` 目录下执行，依次运行 `arch-guard`、`spec-sync-check`、`typecheck`、`vitest run` 与 `vite build`）。
 
 ## 按需阅读索引（仅在触及对应领域时读取）
 
