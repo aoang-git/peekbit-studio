@@ -670,6 +670,7 @@ export function App() {
           onReconnectSerial={() => void handleReconnectSerial()}
           onConfirmBootPort={() => void device.confirmBootloaderPort()}
           onCancelBootPort={() => device.cancelBootloaderPort()}
+          onExitBootloader={() => void device.exitBootloaderToApp(selectedBoard ?? undefined)}
           onFlashLocalUfs2={(f) => void handleFlashLocalUfs2(f)}
           onFirmwarePlaceholderClick={(fw) =>
             showToast(`在线固件 ${fw.name} (${fw.version}) 下载源待接入，请先拖入本地 .ufs2 文件测试烧录`)

@@ -22,6 +22,7 @@ interface HardwarePanelProps {
   onReconnectSerial: () => void;
   onConfirmBootPort: () => void;
   onCancelBootPort: () => void;
+  onExitBootloader: () => void;
   onFlashLocalUfs2: (file: File) => void;
   onFirmwarePlaceholderClick: (fw: FirmwareCatalogItem) => void;
 }
@@ -36,6 +37,7 @@ export function HardwarePanel({
   onReconnectSerial,
   onConfirmBootPort,
   onCancelBootPort,
+  onExitBootloader,
   onFlashLocalUfs2,
   onFirmwarePlaceholderClick,
 }: HardwarePanelProps) {
@@ -141,9 +143,14 @@ export function HardwarePanel({
                 background: 'rgba(245,165,36,0.08)',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 12.5 }}>
-                <ShieldAlert className="ic" style={{ color: 'var(--warn)' }} />
-                检测到纯 Bootloader 救砖恢复态
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 12.5 }}>
+                  <ShieldAlert className="ic" style={{ color: 'var(--warn)' }} />
+                  检测到纯 Bootloader 救砖恢复态
+                </div>
+                <button className="btn xs" onClick={onExitBootloader} title="发送 RUN_APP 退出 Bootloader">
+                  返回应用
+                </button>
               </div>
               <p className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
                 可直接拖入下方官方签名 .ufs2 固件包发起恢复，由 Bootloader 硬件验签与容量门控兜底安全。

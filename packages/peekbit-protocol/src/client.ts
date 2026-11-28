@@ -871,7 +871,7 @@ export class PeekBitClient {
           emit({
             stage: 'waiting-boot-port',
             percent: 12,
-            message: '未检测到已授权的 Bootloader 串口，请点击下方按钮手动授权一次',
+            message: '设备已进入 USB Update（30 秒等待窗口），请点击下方按钮选择 Bootloader 串口',
           });
           if (!options.onWaitBootloaderPort) {
             throw new Error('Web Serial 模式需要二次选择 Bootloader 串口');
@@ -893,43 +893,55 @@ export class PeekBitClient {
     let written = 0;
     const total = pkg.bodyBytes.length;
 
-    for (const chunk of chunks) {
-      // 首条记录认证后 Boot 会执行扇区擦除，预留 10 s 超时并支持重试
-      let lastErr: unknown;
-      for (let attempt = 1; attempt <= 2; attempt++) {
-        try {
-          await this.sendChecked(
-            UFW1_CMD.WRITE,
-            buildWritePayload(chunk.offset, chunk.data),
-            10000,
-            false,
-          );
-          lastErr = null;
-          break;
-        } catch (err) {
-          lastErr = err;
+    try {
+      for (const chunk of chunks) {
+        // 首条记录认证后 Boot 会执行扇区擦除，预留 10 s 超时并支持重试
+        let lastErr: unknown;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          try {
+            await this.sendChecked(
+              UFW1_CMD.WRITE,
+              buildWritePayload(chunk.offset, chunk.data),
+              10000,
+              false,
+            );
+            lastErr = null;
+            break;
+          } catch (err) {
+            lastErr = err;
+          }
         }
+        if (lastErr) {
+          throw new Error(
+            `写入固件分片失败（offset=${chunk.offset}）：${lastErr instanceof Error ? lastErr.message : String(lastErr)}`,
+          );
+        }
+        written += chunk.data.length;
+        const pct = 20 + Math.round((written / total) * 72);
+        emit({
+          stage: 'writing',
+          percent: pct,
+          message: `正在写入加密固件 (${(written / 1024).toFixed(1)} / ${(total / 1024).toFixed(1)} KB)…`,
+          bytesWritten: written,
+          totalBytes: total,
+        });
       }
-      if (lastErr) {
-        throw new Error(
-          `写入固件分片失败（offset=${chunk.offset}）：${lastErr instanceof Error ? lastErr.message : String(lastErr)}`,
-        );
-      }
-      written += chunk.data.length;
-      const pct = 20 + Math.round((written / total) * 72);
-      emit({
-        stage: 'writing',
-        percent: pct,
-        message: `正在写入加密固件 (${(written / 1024).toFixed(1)} / ${(total / 1024).toFixed(1)} KB)…`,
-        bytesWritten: written,
-        totalBytes: total,
-      });
-    }
 
-    emit({ stage: 'committing', percent: 95, message: '正在校验整包 SHA-256 与签名并提交启动…' });
-    await this.sendChecked(UFW1_CMD.COMMIT, undefined, 15000, false);
+      emit({ stage: 'committing', percent: 95, message: '正在校验整包 SHA-256 与签名并提交启动…' });
+      await this.sendChecked(UFW1_CMD.COMMIT, undefined, 15000, false);
+    } catch (err) {
+      await this.sendChecked(UFW1_CMD.ABORT, undefined, 2000, false).catch(() => {});
+      throw err;
+    }
 
     emit({ stage: 'done', percent: 100, message: '固件烧录完成，设备正在重启进入新固件！' });
     return { pkg, warnings: validation.warnings };
+  }
+
+  /**
+   * 在 Bootloader 模式下主动发送 0x09 RUN_APP 退出恢复态并返回已安装应用
+   */
+  async runAppFromBootloader(): Promise<void> {
+    await this.sendChecked(UFW1_CMD.RUN_APP, undefined, 2500, false);
   }
 }

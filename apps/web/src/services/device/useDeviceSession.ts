@@ -259,7 +259,7 @@ export function useDeviceSession() {
             if (!(transport instanceof WebSerialTransport)) return false;
             const meta = await transport.waitForAuthorizedPort(
               { usbVendorId: vid, usbProductId: bootPid },
-              2600,
+              3500,
             );
             return meta !== null;
           },
@@ -270,12 +270,19 @@ export function useDeviceSession() {
             }),
         });
 
-        // 烧录完成后设备会重启回 App，自动释放旧 Bootloader 句柄并尝试静默回连新固件
+        // 烧录完成后设备会重启回 App，自动释放旧 Bootloader 句柄并静默回连新固件
         if (transportRef.current?.channel === 'webserial') {
           await transportRef.current.disconnect().catch(() => {});
           await new Promise((r) => setTimeout(r, 900));
-          await tryAutoReconnect({ usbVendorId: vid, usbProductId: appPid }, 4500);
+          await tryAutoReconnect({ usbVendorId: vid, usbProductId: appPid }, 5000);
         }
+        window.setTimeout(() => {
+          setState((prev) =>
+            prev.flashProgress?.stage === 'done'
+              ? { ...prev, flashProgress: null }
+              : prev,
+          );
+        }, 4000);
         return result.warnings;
       } catch (err) {
         const msg = err instanceof Error ? err.message : '固件烧录失败';
@@ -292,6 +299,25 @@ export function useDeviceSession() {
         throw err;
       } finally {
         transferBusyRef.current = false;
+      }
+    },
+    [tryAutoReconnect],
+  );
+
+  const exitBootloaderToApp = useCallback(
+    async (expectedBoard?: BoardManifest) => {
+      if (!clientRef.current || !transportRef.current?.isConnected) return;
+      const vid = parseHexId(expectedBoard?.usb.vidHex, 0x36b7);
+      const appPid = parseHexId(expectedBoard?.usb.pidAppHex, 0xff10);
+      try {
+        await clientRef.current.runAppFromBootloader();
+      } catch {
+        // 部分设备收到 RUN_APP 后立即跳转断开串口
+      }
+      if (transportRef.current?.channel === 'webserial') {
+        await transportRef.current.disconnect().catch(() => {});
+        await new Promise((r) => setTimeout(r, 900));
+        await tryAutoReconnect({ usbVendorId: vid, usbProductId: appPid }, 4500);
       }
     },
     [tryAutoReconnect],
@@ -449,6 +475,7 @@ export function useDeviceSession() {
     disconnect,
     confirmBootloaderPort,
     cancelBootloaderPort,
+    exitBootloaderToApp,
     flashLocalUfs2,
     syncAppearance,
     previewBrightness,
