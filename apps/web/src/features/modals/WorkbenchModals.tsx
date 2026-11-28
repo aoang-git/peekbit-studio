@@ -17,13 +17,17 @@ import {
   type BoardManifest,
 } from '@peekbit/protocol';
 import { DeviceCase } from '@/components/DeviceCase';
-import { PixelSprite } from '@/components/PixelSprite';
 import { ScreenPreview } from '@/components/ScreenPreview';
 import {
   loadLocalTtfFont,
   rasterizeFontToSfnt,
   type RasterizedSfntResult,
 } from '@/services/font/rasterizer';
+import {
+  decodeImageOrGifFile,
+  quantizeFramesToSgpkSlot,
+  type DecodedSourceMedia,
+} from '@/services/media/quantizer';
 import type { AppearanceConfig, FontSlotItem, MediaSlotItem } from '@/types/workbench';
 
 const FONT_CHOICES = [
@@ -231,22 +235,111 @@ export function SlotEditorModal({
   open,
   slotIndex,
   slot,
+  isConnected,
   board,
   timeText,
   onClose,
   onSaveSlot,
   onClearSlot,
+  onPlayOnDevice,
 }: {
   open: boolean;
   slotIndex: number;
   slot: MediaSlotItem | undefined;
+  isConnected: boolean;
   board: BoardManifest;
   timeText: string;
   onClose: () => void;
   onSaveSlot: (idx: number, item: MediaSlotItem) => void;
   onClearSlot: (idx: number) => void;
+  onPlayOnDevice: (slotIndex: number) => void;
 }) {
+  const [sourceMedia, setSourceMedia] = useState<DecodedSourceMedia | null>(null);
+  const [sourceName, setSourceName] = useState<string>(slot?.name ?? '');
+  const [fitMode, setFitMode] = useState<'contain' | 'cover'>('contain');
+  const [rotateDeg, setRotateDeg] = useState<0 | 90 | 180 | 270>(0);
+  const [dither, setDither] = useState<'none' | 'floyd'>('none');
+  const [brightnessOffset, setBrightnessOffset] = useState(0);
+  const [fps, setFps] = useState(slot?.fps && slot.fps > 0 ? slot.fps : 8);
+  const [frameCursor, setFrameCursor] = useState(0);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setSourceMedia(null);
+    setSourceName(slot?.name ?? `槽位 #${String(slotIndex + 1).padStart(2, '0')}`);
+    setFitMode('contain');
+    setRotateDeg(0);
+    setDither('none');
+    setBrightnessOffset(0);
+    setFps(slot?.fps && slot.fps > 0 ? slot.fps : 8);
+    setFrameCursor(0);
+    setErrMsg(null);
+  }, [open, slotIndex, slot]);
+
+  const quantized = useMemo(() => {
+    if (!open || !sourceMedia) return null;
+    try {
+      return quantizeFramesToSgpkSlot(sourceMedia.frames, {
+        slotIndex,
+        fps,
+        fitMode,
+        rotateDeg,
+        dither,
+        brightnessOffset,
+      });
+    } catch {
+      return null;
+    }
+  }, [open, sourceMedia, slotIndex, fps, fitMode, rotateDeg, dither, brightnessOffset]);
+
+  const previewUrls = quantized?.previewUrls ?? slot?.previewUrls ?? [];
+  const activeFps = quantized ? quantized.slot.fps : (slot?.fps ?? 0);
+
+  useEffect(() => {
+    if (!open || previewUrls.length <= 1) return;
+    const ms = Math.max(50, Math.round(1000 / Math.max(1, activeFps || 8)));
+    const id = window.setInterval(() => {
+      setFrameCursor((c) => (c + 1) % previewUrls.length);
+    }, ms);
+    return () => window.clearInterval(id);
+  }, [open, previewUrls.length, activeFps]);
+
   if (!open) return null;
+
+  const currentUrl = previewUrls[frameCursor % Math.max(1, previewUrls.length)];
+
+  const handleLoadFile = async (file: File | undefined) => {
+    if (!file) return;
+    setErrMsg(null);
+    try {
+      const decoded = await decodeImageOrGifFile(file, 24);
+      setSourceMedia(decoded);
+      setSourceName(file.name.replace(/\.[^.]+$/, ''));
+      if (decoded.isGif) setFps(decoded.naturalFps);
+      setFrameCursor(0);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : '图片/GIF 解码失败');
+    }
+  };
+
+  const handleSave = () => {
+    if (quantized) {
+      onSaveSlot(slotIndex, {
+        kind: 'sgpk',
+        slotIndex,
+        name: sourceName,
+        fps: quantized.slot.fps,
+        paletteRgb565: quantized.slot.paletteRgb565,
+        frames: quantized.slot.frames,
+        previewUrls: quantized.previewUrls,
+        encodedBytes: quantized.estimatedBytes,
+        gif: quantized.slot.frames.length > 1,
+      });
+    }
+    onClose();
+  };
 
   return (
     <div
@@ -255,73 +348,259 @@ export function SlotEditorModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal">
+      <div className="modal lg">
         <div className="m-head">
           <div>
-            <div className="eyebrow">Slot Editor · SGPK v3</div>
+            <div className="eyebrow">Media Forge · SGPK v3 (125×91 16色 4bpp RLE)</div>
             <h3>
-              图片编辑 · 槽位 #{String(slotIndex + 1).padStart(2, '0')}
-              {slot ? (slot.gif ? ' · GIF' : ' · 静图') : ' · 空槽位'}
+              图片 / GIF 编辑 · 槽位 #{String(slotIndex + 1).padStart(2, '0')}
+              {previewUrls.length > 1 ? ` · GIF (${previewUrls.length} 帧)` : previewUrls.length === 1 ? ' · 静图' : ' · 空槽'}
             </h3>
           </div>
-          <button className="btn icon" style={{ marginLeft: 'auto' }} onClick={onClose}>
+          {(quantized?.estimatedBytes ?? slot?.encodedBytes) && (
+            <span className="chip mono" style={{ marginLeft: 'auto' }}>
+              ≈ {(((quantized?.estimatedBytes ?? slot?.encodedBytes) ?? 0) / 1024).toFixed(1)} KB
+            </span>
+          )}
+          <button
+            className="btn icon"
+            style={{ marginLeft: (quantized?.estimatedBytes ?? slot?.encodedBytes) ? 8 : 'auto' }}
+            onClick={onClose}
+          >
             <X className="ic" />
           </button>
         </div>
 
         <div
           className="m-body"
-          style={{ display: 'grid', gridTemplateColumns: '1fr 290px', gap: 20 }}
+          style={{ display: 'grid', gridTemplateColumns: '1fr 310px', gap: 20 }}
         >
-          <div
-            style={{
-              height: 300,
-              borderRadius: 14,
-              background: '#16181d',
-              border: '1px solid var(--line)',
-              display: 'grid',
-              placeItems: 'center',
-            }}
-          >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* 1:1 16 色量化画布预览 */}
             <div
               style={{
-                width: 180,
-                height: 180,
-                borderRadius: 12,
-                background: slot?.kind === 'grad' ? slot.gradient : '#090a0c',
+                height: 250,
+                borderRadius: 14,
+                background: '#050608',
+                border: '1px solid var(--line)',
                 display: 'grid',
                 placeItems: 'center',
-                padding: 26,
+                position: 'relative',
               }}
             >
-              {slot?.kind === 'spr' && slot.sprite ? (
-                <PixelSprite name={slot.sprite} override={slot.override} />
-              ) : slot?.kind === 'grad' ? null : (
-                <div
-                  className="face"
+              {currentUrl ? (
+                <img
+                  src={currentUrl}
+                  alt={sourceName}
                   style={{
-                    width: '100%',
-                    ['--face' as string]: slot?.color ?? '#e7e7e8',
+                    width: 250,
+                    height: 182,
+                    imageRendering: 'pixelated',
+                    borderRadius: 8,
+                    border: '1px solid rgba(255,255,255,0.1)',
+                    display: 'block',
                   }}
                 />
+              ) : (
+                <div className="muted" style={{ textAlign: 'center', fontSize: 13 }}>
+                  拖入本地 PNG / JPG / GIF 开始制作 125×91 像素素材
+                </div>
               )}
+              <span
+                className="mono muted"
+                style={{ position: 'absolute', bottom: 8, right: 12, fontSize: 10.5 }}
+              >
+                125 × 91 px · 16 色 RGB565
+              </span>
             </div>
-          </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 700 }}>设备预览</div>
+            {/* 帧序列条 */}
+            {previewUrls.length > 1 && (
+              <div
+                style={{
+                  display: 'flex',
+                  gap: 6,
+                  overflowX: 'auto',
+                  padding: '6px 8px',
+                  borderRadius: 10,
+                  background: 'var(--panel-2)',
+                  border: '1px solid var(--line)',
+                }}
+              >
+                {previewUrls.map((url, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setFrameCursor(idx)}
+                    style={{
+                      flex: 'none',
+                      padding: 3,
+                      borderRadius: 6,
+                      border:
+                        idx === frameCursor % previewUrls.length
+                          ? '1.5px solid var(--accent)'
+                          : '1px solid var(--line-2)',
+                      background: '#08090c',
+                    }}
+                  >
+                    <img
+                      src={url}
+                      alt={`帧 ${idx + 1}`}
+                      style={{
+                        width: 44,
+                        height: 32,
+                        imageRendering: 'pixelated',
+                        display: 'block',
+                      }}
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* 实机屏幕 1:1 联动预览 */}
             <div className="scr-frame bar">
               <ScreenPreview
                 board={board}
                 timeText={timeText}
                 modeOverride="face"
-                override={{
-                  av: slot?.kind === 'spr' && slot.sprite ? slot.sprite : 'face',
+                customFaceUrl={currentUrl}
+              />
+            </div>
+
+            {errMsg && (
+              <div style={{ color: 'var(--danger)', fontSize: 12 }}>{errMsg}</div>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* 导入本地图片 / GIF */}
+            <div
+              className="ufs2-drop"
+              style={{ marginTop: 0, padding: 12, cursor: 'pointer' }}
+              onClick={() => fileInputRef.current?.click()}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                void handleLoadFile(e.dataTransfer.files?.[0]);
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Upload style={{ width: 18, height: 18, color: 'var(--accent)', flex: 'none' }} />
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 12.5 }}>导入本地图片 / GIF</div>
+                  <div className="muted" style={{ fontSize: 11 }}>
+                    支持 PNG / JPG / WebP / GIF，自动量化为 16 色
+                  </div>
+                </div>
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  void handleLoadFile(e.target.files?.[0]);
+                  e.target.value = '';
                 }}
               />
             </div>
-            <p className="muted" style={{ fontSize: 12, lineHeight: 1.6 }}>
-              完整 16 色量化与 SGPK v3 行级 4bpp RLE 压缩上传将在第二阶段接入；当前可先在本地槽位预览与管理排版。
+
+            {/* 量化与画面微调参数 */}
+            <div className="cfg" style={{ gap: 10 }}>
+              <div className="cfg-row">
+                <span className="lb">适配</span>
+                <div className="seg full">
+                  <button
+                    className={fitMode === 'contain' ? 'active' : ''}
+                    onClick={() => setFitMode('contain')}
+                  >
+                    完整留黑
+                  </button>
+                  <button
+                    className={fitMode === 'cover' ? 'active' : ''}
+                    onClick={() => setFitMode('cover')}
+                  >
+                    铺满裁剪
+                  </button>
+                </div>
+              </div>
+
+              <div className="cfg-row">
+                <span className="lb">旋转</span>
+                <div className="seg full">
+                  {([0, 90, 180, 270] as const).map((deg) => (
+                    <button
+                      key={deg}
+                      className={rotateDeg === deg ? 'active' : ''}
+                      onClick={() => setRotateDeg(deg)}
+                    >
+                      {deg}°
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="cfg-row">
+                <span className="lb">抖动</span>
+                <div className="seg full">
+                  <button
+                    className={dither === 'none' ? 'active' : ''}
+                    onClick={() => setDither('none')}
+                  >
+                    无抖动（高压缩）
+                  </button>
+                  <button
+                    className={dither === 'floyd' ? 'active' : ''}
+                    onClick={() => setDither('floyd')}
+                  >
+                    Floyd-S
+                  </button>
+                </div>
+              </div>
+
+              <div className="cfg-row">
+                <label>亮度</label>
+                <input
+                  type="range"
+                  min={-40}
+                  max={40}
+                  value={brightnessOffset}
+                  onChange={(e) => setBrightnessOffset(Number(e.target.value))}
+                />
+                <span className="val">
+                  {brightnessOffset > 0 ? `+${brightnessOffset}` : brightnessOffset}
+                </span>
+              </div>
+
+              {previewUrls.length > 1 && (
+                <div className="cfg-row">
+                  <label>GIF 帧率</label>
+                  <input
+                    type="range"
+                    min={1}
+                    max={20}
+                    value={fps}
+                    onChange={(e) => setFps(Number(e.target.value))}
+                  />
+                  <span className="val">{fps} fps</span>
+                </div>
+              )}
+            </div>
+
+            {isConnected && slot?.kind === 'sgpk' && (
+              <button
+                className="btn sm"
+                onClick={() => onPlayOnDevice(slotIndex)}
+                title="发送 0x43 FACE_PLAY 在实机上试播该已写入槽位"
+              >
+                <Zap style={{ width: 13, height: 13 }} />
+                在实机上试播此槽位
+              </button>
+            )}
+
+            <p className="muted" style={{ fontSize: 11.5, lineHeight: 1.55 }}>
+              提示：点击「存入本机槽位」后，再点底栏「一键写入」即可自动增量同步已修改的媒体槽、字体与配置到设备。
             </p>
           </div>
         </div>
@@ -343,13 +622,11 @@ export function SlotEditorModal({
           </button>
           <button
             className="btn primary"
-            onClick={() => {
-              onSaveSlot(slotIndex, slot ?? { kind: 'face', color: '#e7e7e8' });
-              onClose();
-            }}
+            disabled={!quantized && !slot}
+            onClick={handleSave}
           >
             <Check className="ic" />
-            保存槽位
+            存入本机槽位
           </button>
         </div>
       </div>

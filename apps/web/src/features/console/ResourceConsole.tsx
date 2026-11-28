@@ -5,6 +5,7 @@ import {
   FolderOpen,
   Image as ImageIcon,
   Pencil,
+  Play,
   Plus,
   Share2,
   SlidersHorizontal,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   BoardRegistry,
+  SGPK_BODY_MAX_BYTES,
   UFW1_FEATURES,
   type BoardManifest,
 } from '@peekbit/protocol';
@@ -35,12 +37,15 @@ interface ResourceConsoleProps {
   fontSlots: FontSlotItem[];
   activeFontSlot: number;
   mediaSlots: MediaSlotItem[];
+  syncStatusText: string | null;
   isConnected: boolean;
   syncing: boolean;
   onChangeConfig: (updater: (prev: AppearanceConfig) => AppearanceConfig) => void;
   onSelectFontSlot: (index: number) => void;
   onEditFontSlot: (index: number) => void;
   onOpenSlotEditor: (index: number) => void;
+  onPlayMediaSlot: (index: number) => void;
+  onReorderMediaSlots: (fromIndex: number, toIndex: number) => void;
   onPreviewBrightness: (percent: number) => void;
   onSyncToDevice: () => void;
   onSaveConfig: () => void;
@@ -66,12 +71,15 @@ export function ResourceConsole({
   fontSlots,
   activeFontSlot,
   mediaSlots,
+  syncStatusText,
   isConnected,
   syncing,
   onChangeConfig,
   onSelectFontSlot,
   onEditFontSlot,
   onOpenSlotEditor,
+  onPlayMediaSlot,
+  onReorderMediaSlots,
   onPreviewBrightness,
   onSyncToDevice,
   onSaveConfig,
@@ -82,6 +90,8 @@ export function ResourceConsole({
   onFactoryReset,
 }: ResourceConsoleProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const slotsRef = useRef<HTMLDivElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -92,7 +102,10 @@ export function ResourceConsole({
   const BoundConfigPanel = registered?.ConfigPanel ?? null;
 
   const hmText = `${timeText.slice(0, 2)}:${timeText.slice(2, 4)}`;
-  const usagePct = Math.min(100, Math.round((mediaSlots.length / 32) * 100));
+  const sgpkSlots = mediaSlots.filter((s) => s.kind === 'sgpk');
+  const totalMediaBytes = sgpkSlots.reduce((acc, s) => acc + (s.encodedBytes ?? 0), 0);
+  const totalMediaFrames = sgpkSlots.reduce((acc, s) => acc + (s.frames?.length ?? 0), 0);
+  const usagePct = Math.min(100, Math.round((totalMediaBytes / SGPK_BODY_MAX_BYTES) * 100));
 
   return (
     <section className={`console${drawerOpen ? ' open' : ''}`}>
@@ -219,13 +232,16 @@ export function ResourceConsole({
             <ImageIcon style={{ width: 14, height: 14 }} />
             图片 / GIF 槽位
             <em>{mediaSlots.length} / 32</em>
+            {totalMediaFrames > 0 && <em>· {totalMediaFrames}/255 帧</em>}
             {registered && (
               <span className="chip mono" style={{ height: 19, fontSize: 10, padding: '0 7px' }}>
                 {registered.binding.panelId}
               </span>
             )}
             <span className="right">
-              <em>SGPK v3 · {usagePct}%</em>
+              <em>
+                {(totalMediaBytes / 1024).toFixed(1)} / {(SGPK_BODY_MAX_BYTES / 1024).toFixed(0)} KB
+              </em>
               <span className="meter">
                 <i style={{ width: `${usagePct}%` }} />
               </span>
@@ -241,27 +257,107 @@ export function ResourceConsole({
               }
             }}
           >
-            {mediaSlots.map((slot, i) => (
-              <button
-                key={i}
-                className={`slot${slot.kind === 'grad' ? ' grad' : ''}`}
-                onClick={() => onOpenSlotEditor(i)}
-                title={`槽位 #${String(i + 1).padStart(2, '0')}${slot.gif ? ' · GIF' : ' · 图片'}`}
-              >
-                <span className="no">{String(i + 1).padStart(2, '0')}</span>
-                {slot.kind === 'face' ? (
-                  <div
-                    className="face"
-                    style={{ ['--face' as string]: slot.color ?? '#e7e7e8' }}
-                  />
-                ) : slot.kind === 'grad' ? (
-                  <i style={{ background: slot.gradient }} />
-                ) : slot.sprite ? (
-                  <PixelSprite name={slot.sprite} override={slot.override} />
-                ) : null}
-                {slot.gif && <span className="gf">GIF</span>}
-              </button>
-            ))}
+            {mediaSlots.map((slot, i) => {
+              const isDragTarget = dragOverIdx === i && dragFromIdx !== null && dragFromIdx !== i;
+              return (
+                <div
+                  key={i}
+                  role="button"
+                  tabIndex={0}
+                  draggable
+                  onDragStart={(e) => {
+                    setDragFromIdx(i);
+                    e.dataTransfer.effectAllowed = 'move';
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverIdx !== i) setDragOverIdx(i);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverIdx === i) setDragOverIdx(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragFromIdx !== null && dragFromIdx !== i) {
+                      onReorderMediaSlots(dragFromIdx, i);
+                    }
+                    setDragFromIdx(null);
+                    setDragOverIdx(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragFromIdx(null);
+                    setDragOverIdx(null);
+                  }}
+                  className={`slot${slot.kind === 'grad' ? ' grad' : ''}`}
+                  style={{
+                    padding: slot.kind === 'sgpk' ? 4 : undefined,
+                    cursor: 'pointer',
+                    opacity: dragFromIdx === i ? 0.45 : 1,
+                    borderColor: isDragTarget ? 'var(--accent)' : undefined,
+                    boxShadow: isDragTarget ? '0 0 0 2px var(--accent-soft)' : undefined,
+                  }}
+                  onClick={() => onOpenSlotEditor(i)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') onOpenSlotEditor(i);
+                  }}
+                  title={`槽位 #${String(i + 1).padStart(2, '0')}${slot.name ? ` · ${slot.name}` : ''}（拖拽可调整槽位顺序）`}
+                >
+                  <span className="no">{String(i + 1).padStart(2, '0')}</span>
+                  {slot.kind === 'sgpk' && (
+                    <button
+                      type="button"
+                      title={isConnected ? '在实机上播放此槽位（持续 10 秒）' : '请先连接实机'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onPlayMediaSlot(i);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: 3,
+                        right: 3,
+                        width: 18,
+                        height: 18,
+                        borderRadius: 5,
+                        background: 'rgba(12, 14, 18, 0.78)',
+                        border: '1px solid rgba(255, 255, 255, 0.22)',
+                        color: '#fff',
+                        display: 'grid',
+                        placeItems: 'center',
+                        zIndex: 2,
+                      }}
+                    >
+                      <Play style={{ width: 9, height: 9, fill: 'currentColor' }} />
+                    </button>
+                  )}
+                  {slot.kind === 'sgpk' && slot.previewUrls?.[0] ? (
+                    <img
+                      src={slot.previewUrls[0]}
+                      alt={slot.name ?? `槽位 ${i + 1}`}
+                      draggable={false}
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'contain',
+                        imageRendering: 'pixelated',
+                        borderRadius: 6,
+                        display: 'block',
+                      }}
+                    />
+                  ) : slot.kind === 'face' ? (
+                    <div
+                      className="face"
+                      style={{ ['--face' as string]: slot.color ?? '#e7e7e8' }}
+                    />
+                  ) : slot.kind === 'grad' ? (
+                    <i style={{ background: slot.gradient }} />
+                  ) : slot.sprite ? (
+                    <PixelSprite name={slot.sprite} override={slot.override} />
+                  ) : null}
+                  {slot.gif && <span className="gf">GIF</span>}
+                </div>
+              );
+            })}
             {mediaSlots.length < 32 && (
               <button
                 className="slot empty"
@@ -301,10 +397,14 @@ export function ResourceConsole({
               className="btn sm primary"
               onClick={onSyncToDevice}
               disabled={syncing}
-              title={isConnected ? '将当前配置写入设备 Flash 并同步时间' : '未连接串口，点击将提示连接'}
+              title={
+                isConnected
+                  ? '智能增量写入：自动同步已修改的配置、字体与图片/GIF 媒体包'
+                  : '未连接串口，点击将提示连接'
+              }
             >
               <Zap style={{ width: 13, height: 13 }} />
-              {syncing ? '写入中…' : '一键写入'}
+              {syncing ? (syncStatusText ?? '写入中…') : '一键写入'}
             </button>
           </div>
 

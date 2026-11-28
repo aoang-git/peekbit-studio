@@ -91,7 +91,14 @@ export interface FontSlotItem {
 }
 
 export interface MediaSlotItem {
-  kind: 'face' | 'spr' | 'grad';
+  kind: 'sgpk' | 'face' | 'spr' | 'grad';
+  slotIndex?: number;
+  name?: string;
+  fps?: number;
+  paletteRgb565?: Uint16Array;
+  frames?: Uint8Array[];
+  previewUrls?: string[];
+  encodedBytes?: number;
   sprite?: SpriteName;
   color?: string;
   gradient?: string;

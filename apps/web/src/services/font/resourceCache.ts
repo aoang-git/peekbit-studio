@@ -51,3 +51,36 @@ export async function putCachedSfnt(crc32c: number, bytes: Uint8Array): Promise<
     // 缓存失败不阻塞主流程
   }
 }
+
+export async function getCachedSgpk(crc32c: number): Promise<Uint8Array | null> {
+  if (typeof indexedDB === 'undefined' || crc32c === 0) return null;
+  try {
+    const db = await openCacheDb();
+    return await new Promise<Uint8Array | null>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).get(`sgpk:${crc32c.toString(16)}`);
+      req.onsuccess = () => {
+        const val = req.result;
+        resolve(val instanceof Uint8Array ? val : null);
+      };
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function putCachedSgpk(crc32c: number, bytes: Uint8Array): Promise<void> {
+  if (typeof indexedDB === 'undefined' || crc32c === 0) return;
+  try {
+    const db = await openCacheDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(new Uint8Array(bytes), `sgpk:${crc32c.toString(16)}`);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // 缓存失败不阻塞主流程
+  }
+}

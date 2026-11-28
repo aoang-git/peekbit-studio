@@ -27,6 +27,8 @@ export interface ScreenPreviewProps {
   };
   /** 当选中自定义 SFNT v2 字库槽时，直接用 10 张 1bpp 点阵图叠加颜色/渐变做 1:1 渲染 */
   customGlyphUrls?: string[];
+  /** 当预览自定义 SGPK v3 媒体槽时，直接显示量化后的 125×91 图片/GIF 帧 */
+  customFaceUrl?: string;
   applyBrightness?: boolean;
   animTriggerKey?: number;
 }
@@ -65,6 +67,7 @@ export function ScreenPreview({
   modeOverride,
   override,
   customGlyphUrls,
+  customFaceUrl,
   applyBrightness = false,
   animTriggerKey = 0,
 }: ScreenPreviewProps) {
@@ -260,14 +263,26 @@ export function ScreenPreview({
           placeItems: 'center',
         }}
       >
-        {av === 'face' ? (
+        {customFaceUrl ? (
+          <img
+            src={customFaceUrl}
+            alt="自定义表情"
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: 'contain',
+              imageRendering: 'pixelated',
+              display: 'block',
+            }}
+          />
+        ) : av === 'face' ? (
           <div className="face" style={{ height: '86%', width: 'auto' }} />
         ) : av !== 'none' ? (
           <div className="spr" style={{ height: '86%', width: 'auto' }}>
             <PixelSprite name={av} />
           </div>
         ) : null}
-        {badgeVisible && av === 'face' && <i style={badgeStyle} />}
+        {!customFaceUrl && badgeVisible && av === 'face' && <i style={badgeStyle} />}
       </div>
     );
   };

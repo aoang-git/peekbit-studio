@@ -421,4 +421,85 @@ describe('BoardRegistry 与 UFS2 分片规则', () => {
     expect(chunk.count).toBe(16);
     expect(chunk.data[0]).toBe(encoded[0]);
   });
+
+  it('SGPK v3 32 槽编解码（ROW_RLE_4BPP 与 RAW_4BPP 自动回退）应精确无损', async () => {
+    const {
+      SGPK_HEIGHT,
+      SGPK_WIDTH,
+      buildMediaBeginPayload,
+      buildMediaReadPayload,
+      buildMediaWritePayload,
+      decodeSgpkV3,
+      encodeSgpkV3,
+      parseMediaInfoResponse,
+      parseMediaReadResponse,
+    } = await import('../src/index');
+
+    // 槽 0：纯色+条纹静图（高压缩比 -> 走 ROW_RLE_4BPP）
+    const stillFrame = new Uint8Array(SGPK_WIDTH * SGPK_HEIGHT);
+    for (let y = 10; y < 80; y++) {
+      for (let x = 20; x < 100; x++) {
+        stillFrame[y * SGPK_WIDTH + x] = (y & 1) ? 1 : 2;
+      }
+    }
+    const pal0 = new Uint16Array(16);
+    pal0[0] = 0x0000;
+    pal0[1] = 0xf800;
+    pal0[2] = 0x07e0;
+
+    // 槽 3：2 帧 GIF（含噪点帧测试 RAW 回退路径）
+    const noisyFrame = new Uint8Array(SGPK_WIDTH * SGPK_HEIGHT);
+    for (let i = 0; i < noisyFrame.length; i++) {
+      noisyFrame[i] = (i * 7 + 3) & 0x0f;
+    }
+    const pal3 = new Uint16Array(16);
+    pal3[0] = 0x0000;
+    pal3[1] = 0xffff;
+
+    const encoded = encodeSgpkV3([
+      { slotIndex: 3, fps: 10, paletteRgb565: pal3, frames: [stillFrame, noisyFrame] },
+      { slotIndex: 0, fps: 0, paletteRgb565: pal0, frames: [stillFrame] },
+    ]);
+
+    expect(encoded.slotCount).toBe(2);
+    expect(encoded.totalFrames).toBe(3);
+    expect(encoded.slotMask).toBe((1 << 0) | (1 << 3));
+
+    const decoded = decodeSgpkV3(encoded.body);
+    expect(decoded.length).toBe(2);
+    expect(decoded[0].slotIndex).toBe(0);
+    expect(decoded[0].fps).toBe(0);
+    expect(decoded[0].frames[0]).toEqual(stillFrame);
+    expect(decoded[1].slotIndex).toBe(3);
+    expect(decoded[1].fps).toBe(10);
+    expect(decoded[1].frames[1]).toEqual(noisyFrame);
+
+    // 0x70-0x75 载荷长度校验
+    expect(buildMediaBeginPayload(encoded.body.length, encoded.crc32c).length).toBe(10);
+    expect(buildMediaWritePayload(0, encoded.body.subarray(0, 248)).length).toBe(253);
+    expect(buildMediaReadPayload(0, 248).length).toBe(6);
+
+    const infoBuf = new Uint8Array(32);
+    infoBuf[0] = 3;
+    infoBuf[1] = 1;
+    infoBuf[3] = SGPK_WIDTH;
+    infoBuf[4] = SGPK_HEIGHT;
+    infoBuf[5] = 32;
+    infoBuf[6] = 2;
+    infoBuf[7] = 248;
+    new DataView(infoBuf.buffer).setUint16(8, 3, true);
+    new DataView(infoBuf.buffer).setUint32(12, encoded.slotMask, true);
+    new DataView(infoBuf.buffer).setUint32(16, encoded.body.length, true);
+    new DataView(infoBuf.buffer).setUint32(20, encoded.crc32c, true);
+    const info = parseMediaInfoResponse(infoBuf);
+    expect(info.available).toBe(true);
+    expect(info.slotCount).toBe(2);
+    expect(info.totalFrames).toBe(3);
+
+    const readResp = new Uint8Array(6 + 16);
+    readResp[0] = 3;
+    readResp[5] = 16;
+    readResp.set(encoded.body.subarray(0, 16), 6);
+    expect(parseMediaReadResponse(readResp).data[0]).toBe(encoded.body[0]);
+  });
 });

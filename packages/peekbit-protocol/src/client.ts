@@ -52,6 +52,17 @@ import {
   parseFontReadResponse,
   type FontResourceInfo,
 } from './sfnt';
+import {
+  buildMediaBeginPayload,
+  buildMediaInfoPayload,
+  buildMediaKindOnlyPayload,
+  buildMediaReadPayload,
+  buildMediaWritePayload,
+  parseMediaInfoResponse,
+  parseMediaReadResponse,
+  type MediaResourceInfo,
+} from './sgpk';
+import { crc32c } from './crc32c';
 import type { IPeekBitTransport } from './transport/types';
 import {
   parseUfs2Package,
@@ -408,7 +419,7 @@ export class PeekBitClient {
       );
     }
 
-    await this.syncTime();
+    await this.syncTime().catch(() => {});
   }
 
   async previewAgentStatus(opts: AgentPreviewOptions = {}): Promise<void> {
@@ -616,6 +627,196 @@ export class PeekBitClient {
       buildFontClearPayload(slot),
       4000,
     );
+  }
+
+  /**
+   * 查询设备 SGPK v3 媒体包信息（0x70 kind=1，32 B）
+   */
+  async getMediaResourceInfo(): Promise<MediaResourceInfo> {
+    const data = await this.sendChecked(
+      UFW1_CMD.RESOURCE_INFO,
+      buildMediaInfoPayload(),
+      2500,
+    );
+    return parseMediaInfoResponse(data);
+  }
+
+  /**
+   * 分片回读设备 SGPK v3 完整媒体包正文并校验 CRC32C
+   */
+  async readMediaPack(
+    onProgress?: (percent: number) => void,
+  ): Promise<{ body: Uint8Array; crc32c: number; info: MediaResourceInfo }> {
+    const info = await this.getMediaResourceInfo();
+    if (!info.available || info.bodyLength === 0) {
+      throw new Error('设备当前未安装自定义媒体包');
+    }
+
+    const total = info.bodyLength;
+    const chunkMax = Math.min(info.chunkMax || RESOURCE_MAX_CHUNK_BYTES, RESOURCE_MAX_CHUNK_BYTES);
+    const out = new Uint8Array(total);
+    let offset = 0;
+
+    while (offset < total) {
+      const count = Math.min(chunkMax, total - offset);
+      const data = await this.sendChecked(
+        UFW1_CMD.RESOURCE_READ,
+        buildMediaReadPayload(offset, count),
+        2500,
+      );
+      const chunk = parseMediaReadResponse(data);
+      if (chunk.offset !== offset) {
+        throw new Error(`媒体包回读偏移不匹配：期望 ${offset}，实际 ${chunk.offset}`);
+      }
+      out.set(chunk.data, offset);
+      offset += chunk.count;
+      onProgress?.(Math.min(100, Math.round((offset / total) * 100)));
+    }
+
+    const actualCrc = crc32c(out);
+    if (info.crc32c !== 0 && actualCrc !== info.crc32c) {
+      throw new Error(
+        `媒体包回读 CRC32C 校验失败：期望 0x${info.crc32c.toString(16)}，实际 0x${actualCrc.toString(16)}`,
+      );
+    }
+    return { body: out, crc32c: actualCrc, info };
+  }
+
+  /**
+   * 写入 SGPK v3 完整媒体包到设备 Flash（BEGIN -> 248 B WRITE 重试 -> COMMIT -> 轮询 0x77 PENDING -> 0x70 CRC 校验）
+   */
+  async writeMediaPack(
+    body: Uint8Array,
+    onProgress?: (percent: number, message: string) => void,
+  ): Promise<{ crc32c: number; info: MediaResourceInfo }> {
+    const crc = crc32c(body);
+    onProgress?.(2, `正在准备写入媒体包（${(body.length / 1024).toFixed(1)} KB）…`);
+
+    await this.sendChecked(
+      UFW1_CMD.RESOURCE_BEGIN,
+      buildMediaBeginPayload(body.length, crc),
+      6000,
+    );
+
+    let offset = 0;
+    try {
+      while (offset < body.length) {
+        const size = Math.min(RESOURCE_MAX_CHUNK_BYTES, body.length - offset);
+        const chunk = body.subarray(offset, offset + size);
+
+        let lastErr: unknown;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            await this.sendChecked(
+              UFW1_CMD.RESOURCE_WRITE,
+              buildMediaWritePayload(offset, chunk),
+              4000,
+            );
+            lastErr = null;
+            break;
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+        if (lastErr) {
+          throw new Error(
+            `写入媒体分片失败（offset=${offset}）：${lastErr instanceof Error ? lastErr.message : String(lastErr)}`,
+          );
+        }
+
+        offset += size;
+        const pct = 5 + Math.round((offset / body.length) * 85);
+        onProgress?.(
+          pct,
+          `正在写入媒体包（${(offset / 1024).toFixed(1)} / ${(body.length / 1024).toFixed(1)} KB）…`,
+        );
+      }
+
+      onProgress?.(92, '正在校验 CRC32C 与每帧 RLE 边界并提交 Flash…');
+      await this.sendChecked(
+        UFW1_CMD.RESOURCE_COMMIT,
+        buildMediaKindOnlyPayload(),
+        6000,
+      );
+    } catch (err) {
+      await this.sendChecked(
+        UFW1_CMD.RESOURCE_ABORT,
+        buildMediaKindOnlyPayload(),
+        2000,
+      ).catch(() => {});
+      throw err;
+    }
+
+    const deadline = Date.now() + 10000;
+    let verified = await this.getMediaResourceInfo();
+    while (
+      Date.now() < deadline &&
+      (!verified.available || verified.crc32c !== crc)
+    ) {
+      let pending = false;
+      try {
+        const pData = await this.sendChecked(
+          UFW1_CMD.RESOURCE_PENDING,
+          buildMediaKindOnlyPayload(),
+          2000,
+        );
+        pending = pData.length > 0 && pData[0] !== 0;
+      } catch {
+        pending = false;
+      }
+      await new Promise((r) => setTimeout(r, pending ? 180 : 120));
+      verified = await this.getMediaResourceInfo();
+      if (!pending && verified.available && verified.crc32c === crc) break;
+    }
+
+    if (!verified.available || verified.crc32c !== crc) {
+      throw new Error('媒体包提交后校验未通过，请重试');
+    }
+
+    onProgress?.(100, `媒体包（${verified.slotCount} 槽 / ${verified.totalFrames} 帧）写入并校验完成！`);
+    return { crc32c: crc, info: verified };
+  }
+
+  /**
+   * 清空设备 SGPK v3 媒体包（0x76 kind=1）
+   */
+  async clearMediaPack(): Promise<void> {
+    await this.sendChecked(
+      UFW1_CMD.RESOURCE_CLEAR,
+      buildMediaKindOnlyPayload(),
+      4000,
+    );
+  }
+
+  /**
+   * 实机主动播放指定槽位并持续指定租约（默认 10 秒）：
+   * 优先使用 0x60 STATUS_SET (STANDBY=9, 无 TLV, leaseMs=10000) 精确控制 10s 租约，
+   * 若固件拒绝则自动回退至 0x43 FACE_PLAY。
+   */
+  async playMediaSlot(slotIndex: number, leaseMs = 10000): Promise<void> {
+    const wireId = (0x03000001 + slotIndex) >>> 0;
+    try {
+      this.lastAgentEpoch = 1;
+      this.lastAgentSeq = (this.lastAgentSeq + 1) & 0xffff || 1;
+      const payload = buildStatusSetV2Payload({
+        sourceEpoch: this.lastAgentEpoch,
+        statusInstanceId: this.lastAgentSeq,
+        agentInstanceId: 1,
+        elapsedSec: 0,
+        leaseMs,
+        stateId: 9, // STANDBY（保持带表情时钟布局并按 leaseMs 定时退出，禁止 TLV）
+        confidence: 100,
+        faceRepeat: 1,
+        actionIds: [wireId],
+      });
+      await this.sendChecked(UFW1_CMD.STATUS_SET, payload, 2500);
+      return;
+    } catch {
+      // 回退到 0x43 FACE_PLAY
+    }
+    const buf = new Uint8Array(4);
+    new DataView(buf.buffer).setUint32(0, wireId, true);
+    await this.sendChecked(UFW1_CMD.FACE_PLAY, buf, 2000);
   }
 
   async flashUfs2(

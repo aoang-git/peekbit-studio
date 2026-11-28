@@ -3,9 +3,13 @@ import {
   base64ToBytes,
   bytesToBase64,
   computeSfntCrc32c,
+  decodeSgpkV3,
+  encodeSgpkV3,
   type BoardManifest,
+  type SgpkSlotInput,
 } from '@peekbit/protocol';
 import { renderSfntToDataUrls } from '@/services/font/rasterizer';
+import { renderSgpkSlotToUrls } from '@/services/media/quantizer';
 import {
   buildDefaultAppearance,
   type AppearanceConfig,
@@ -57,7 +61,8 @@ export interface PbThemeV1Package {
   };
   statusStyle: AppearanceConfig['agentStyle'];
   requiredActions: Array<{ key: string; requiredFeatures: number }>;
-  /** 符合 RESOURCE_FORMATS.md 的双槽 SFNT v2 Base64（每槽 5,740 B） */
+  /** 符合 RESOURCE_FORMATS.md 的双槽 SFNT v2 Base64（每槽 5,740 B）与 SGPK v3 媒体包 */
+  facePack?: string;
   fontPack?: string;
   fontPack2?: string;
   studioWorkspace?: {
@@ -77,6 +82,26 @@ export function buildPbThemeV1(params: {
   mediaSlots: MediaSlotItem[];
 }): PbThemeV1Package {
   const { config } = params;
+  const sgpkInputs: SgpkSlotInput[] = [];
+  params.mediaSlots.forEach((slot, idx) => {
+    if (slot.kind === 'sgpk' && slot.paletteRgb565 && slot.frames && slot.frames.length > 0) {
+      sgpkInputs.push({
+        slotIndex: slot.slotIndex ?? idx,
+        fps: slot.fps ?? 0,
+        paletteRgb565: slot.paletteRgb565,
+        frames: slot.frames,
+      });
+    }
+  });
+  let facePackB64: string | undefined;
+  if (sgpkInputs.length > 0) {
+    try {
+      facePackB64 = bytesToBase64(encodeSgpkV3(sgpkInputs).body);
+    } catch {
+      // 超出容量时略过内嵌
+    }
+  }
+
   return {
     schemaVersion: 1,
     targetBoards: [params.board.boardId],
@@ -117,6 +142,7 @@ export function buildPbThemeV1(params: {
     },
     statusStyle: config.agentStyle,
     requiredActions: [],
+    facePack: facePackB64,
     fontPack: params.fontSlots[2]?.sfntBytes
       ? bytesToBase64(params.fontSlots[2].sfntBytes)
       : undefined,
@@ -129,7 +155,7 @@ export function buildPbThemeV1(params: {
         name: f.name,
         ff: f.ff,
       })),
-      mediaSlots: params.mediaSlots,
+      mediaSlots: [],
     },
   };
 }
@@ -243,10 +269,31 @@ export function parsePbThemeV1(rawText: string): {
     );
   }
 
+  let restoredMediaSlots: MediaSlotItem[] | undefined;
+  if (pkg.facePack) {
+    try {
+      const body = base64ToBytes(pkg.facePack);
+      const decoded = decodeSgpkV3(body);
+      restoredMediaSlots = decoded.map((s) => ({
+        kind: 'sgpk',
+        slotIndex: s.slotIndex,
+        name: `槽位 #${String(s.slotIndex + 1).padStart(2, '0')}`,
+        fps: s.fps,
+        paletteRgb565: s.paletteRgb565,
+        frames: s.frames,
+        previewUrls: renderSgpkSlotToUrls(s),
+        encodedBytes: s.encodedBytes,
+        gif: s.frames.length > 1,
+      }));
+    } catch {
+      // 忽略损坏的 facePack
+    }
+  }
+
   return {
     pkg,
     config,
     fontSlots: restoredFontSlots,
-    mediaSlots: pkg.studioWorkspace?.mediaSlots,
+    mediaSlots: restoredMediaSlots,
   };
 }

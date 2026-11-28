@@ -6,6 +6,7 @@ export * from './cobs';
 export * from './ufw1';
 export * from './ufs2';
 export * from './sfnt';
+export * from './sgpk';
 export * from './commands';
 export * from './transport/types';
 export * from './transport/webserial';

@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Box, Moon, Search, Sun } from 'lucide-react';
 import {
   BoardRegistry,
+  decodeSgpkV3,
+  encodeSgpkV3,
   type BoardManifest,
+  type SgpkSlotInput,
 } from '@peekbit/protocol';
 import { CommunityPanel } from '@/features/community/CommunityPanel';
 import { ResourceConsole } from '@/features/console/ResourceConsole';
@@ -20,7 +23,13 @@ import type {
 } from '@/services/cloud/types';
 import { useDeviceSession } from '@/services/device/useDeviceSession';
 import { renderSfntToDataUrls } from '@/services/font/rasterizer';
-import { getCachedSfnt, putCachedSfnt } from '@/services/font/resourceCache';
+import {
+  getCachedSfnt,
+  getCachedSgpk,
+  putCachedSfnt,
+  putCachedSgpk,
+} from '@/services/font/resourceCache';
+import { renderSgpkSlotToUrls } from '@/services/media/quantizer';
 import {
   buildPbThemeV1,
   downloadPbThemeV1,
@@ -77,7 +86,12 @@ export function App() {
   const [fontSlots, setFontSlots] = useState<FontSlotItem[]>(INITIAL_FONT_SLOTS);
   const [activeFontSlot, setActiveFontSlot] = useState(0);
   const [mediaSlots, setMediaSlots] = useState<MediaSlotItem[]>(INITIAL_MEDIA_SLOTS);
+  const [syncStatusText, setSyncStatusText] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+
+  // 记录实机当前已安装的资源 CRC，供「一键写入」做智能增量跳过
+  const deviceFontCrcsRef = useRef<[number, number]>([0, 0]);
+  const deviceMediaCrcRef = useRef<number | null>(null);
 
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -232,6 +246,10 @@ export function App() {
     // 同时探测并回读 SFNT v2 双槽字库（命中 IndexedDB CRC 缓存时秒开）
     const fontInfo = await device.getFontResourceInfo();
     if (fontInfo) {
+      deviceFontCrcsRef.current = [
+        fontInfo.slots[0].available ? fontInfo.slots[0].crc32c : 0,
+        fontInfo.slots[1].available ? fontInfo.slots[1].crc32c : 0,
+      ];
       for (const s of fontInfo.slots) {
         if (!s.available || s.incompatible) continue;
         try {
@@ -264,7 +282,40 @@ export function App() {
       }
     }
 
-    showToast('已从设备回读全部持久化配置与自定义字库');
+    // 同时探测并回读 SGPK v3 32 槽媒体包（命中 IndexedDB CRC 缓存时秒开）
+    const mediaInfo = await device.getMediaResourceInfo();
+    if (mediaInfo && mediaInfo.available && mediaInfo.bodyLength > 0) {
+      deviceMediaCrcRef.current = mediaInfo.crc32c;
+      try {
+        let body = await getCachedSgpk(mediaInfo.crc32c);
+        if (!body) {
+          const readRes = await device.readMediaPack();
+          body = readRes.body;
+          await putCachedSgpk(mediaInfo.crc32c, body);
+        }
+        const decodedSlots = decodeSgpkV3(body);
+        setMediaSlots(
+          decodedSlots.map((s) => ({
+            kind: 'sgpk',
+            slotIndex: s.slotIndex,
+            name: `设备槽 #${String(s.slotIndex + 1).padStart(2, '0')}`,
+            fps: s.fps,
+            paletteRgb565: s.paletteRgb565,
+            frames: s.frames,
+            previewUrls: renderSgpkSlotToUrls(s),
+            encodedBytes: s.encodedBytes,
+            gif: s.frames.length > 1,
+          })),
+        );
+      } catch {
+        // 媒体包回读失败不影响主配置显示
+      }
+    } else if (mediaInfo && !mediaInfo.available) {
+      deviceMediaCrcRef.current = null;
+      setMediaSlots([]);
+    }
+
+    showToast('已从设备回读全部配置、自定义字库与媒体槽');
   };
 
   const handleSelectBoard = async (board: BoardManifest) => {
@@ -303,9 +354,64 @@ export function App() {
     }
   };
 
+  /**
+   * 统一「一键写入」：按 CRC32C 智能增量同步已修改的自定义字库、SGPK v3 媒体包与全部显示配置
+   */
   const handleSyncToDevice = async () => {
     setSyncing(true);
+    const updatedParts: string[] = [];
     try {
+      // 1. 增量同步自定义字库槽 0 / 槽 1
+      for (const hwSlot of [0, 1] as const) {
+        const slotItem = fontSlots[hwSlot + 2];
+        if (
+          slotItem?.sfntBytes &&
+          slotItem.crc32c &&
+          slotItem.crc32c !== deviceFontCrcsRef.current[hwSlot]
+        ) {
+          setSyncStatusText(`字库${hwSlot + 1} 0%`);
+          const res = await device.writeFontSlot(hwSlot, slotItem.sfntBytes, (pct) => {
+            setSyncStatusText(`字库${hwSlot + 1} ${pct}%`);
+          });
+          deviceFontCrcsRef.current[hwSlot] = res.crc32c;
+          await putCachedSfnt(res.crc32c, slotItem.sfntBytes);
+          updatedParts.push(`字库槽${hwSlot + 1}`);
+        }
+      }
+
+      // 2. 增量同步 SGPK v3 32 槽媒体包
+      const sgpkInputs: SgpkSlotInput[] = [];
+      mediaSlots.forEach((slot, idx) => {
+        if (slot.kind === 'sgpk' && slot.paletteRgb565 && slot.frames && slot.frames.length > 0) {
+          sgpkInputs.push({
+            slotIndex: idx,
+            fps: slot.fps ?? 0,
+            paletteRgb565: slot.paletteRgb565,
+            frames: slot.frames,
+          });
+        }
+      });
+
+      if (sgpkInputs.length > 0) {
+        const encoded = encodeSgpkV3(sgpkInputs);
+        if (encoded.crc32c !== deviceMediaCrcRef.current) {
+          setSyncStatusText('媒体 0%');
+          const res = await device.writeMediaPack(encoded.body, (pct) => {
+            setSyncStatusText(`媒体 ${pct}%`);
+          });
+          deviceMediaCrcRef.current = res.crc32c;
+          await putCachedSgpk(res.crc32c, encoded.body);
+          updatedParts.push(`媒体包(${res.info.slotCount}槽)`);
+        }
+      } else if (deviceMediaCrcRef.current !== null) {
+        setSyncStatusText('清空媒体…');
+        await device.clearMediaPack();
+        deviceMediaCrcRef.current = null;
+        updatedParts.push('已清空媒体包');
+      }
+
+      // 3. 写入全部语义显示配置
+      setSyncStatusText('写入配置…');
       await device.syncAppearance({
         skin: activeFontSlot,
         homeTags: config.homeTags,
@@ -335,11 +441,14 @@ export function App() {
         badgePos: config.badgePos,
         startupBeep: config.startupBeep,
       });
-      showToast('全部配置与时间已一键写入设备！');
+      updatedParts.push('显示配置');
+
+      showToast(`一键写入完成（已同步：${updatedParts.join(' + ')}）`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '写入设备失败');
     } finally {
       setSyncing(false);
+      setSyncStatusText(null);
     }
   };
 
@@ -441,6 +550,35 @@ export function App() {
     } catch (err) {
       showToast(err instanceof Error ? err.message : '恢复默认失败');
     }
+  };
+
+  const handlePlayMediaSlot = async (slotIndex: number) => {
+    try {
+      await device.playMediaSlot(slotIndex);
+      showToast(`已在实机播放槽位 #${String(slotIndex + 1).padStart(2, '0')}（持续 10 秒）`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '实机播放失败');
+    }
+  };
+
+  const handleReorderMediaSlots = (fromIndex: number, toIndex: number) => {
+    setMediaSlots((prev) => {
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= prev.length ||
+        toIndex >= prev.length
+      ) {
+        return prev;
+      }
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next.map((item, idx) => ({ ...item, slotIndex: idx }));
+    });
+    showToast(
+      `已将槽位 #${String(fromIndex + 1).padStart(2, '0')} 移至 #${String(toIndex + 1).padStart(2, '0')}，点「一键写入」生效`,
+    );
   };
 
   const handleSelectFontSlot = (idx: number) => {
@@ -556,12 +694,15 @@ export function App() {
           fontSlots={fontSlots}
           activeFontSlot={activeFontSlot}
           mediaSlots={mediaSlots}
+          syncStatusText={syncStatusText}
           isConnected={isConnected}
           syncing={syncing}
           onChangeConfig={setConfig}
           onSelectFontSlot={handleSelectFontSlot}
           onEditFontSlot={(idx) => setEditingFontIdx(idx)}
           onOpenSlotEditor={(idx) => setEditingSlotIdx(idx)}
+          onPlayMediaSlot={(idx) => void handlePlayMediaSlot(idx)}
+          onReorderMediaSlots={handleReorderMediaSlots}
           onPreviewBrightness={(pct) => void device.previewBrightness(pct)}
           onSyncToDevice={() => void handleSyncToDevice()}
           onSaveConfig={() => handleSaveConfig()}
@@ -601,6 +742,7 @@ export function App() {
           open
           slotIndex={editingSlotIdx}
           slot={mediaSlots[editingSlotIdx]}
+          isConnected={isConnected}
           board={selectedBoard}
           timeText={timeText}
           onClose={() => setEditingSlotIdx(null)}
@@ -615,6 +757,7 @@ export function App() {
           onClearSlot={(idx) => {
             setMediaSlots((prev) => prev.filter((_, i) => i !== idx));
           }}
+          onPlayOnDevice={(idx) => void handlePlayMediaSlot(idx)}
         />
       )}
 
@@ -638,6 +781,7 @@ export function App() {
             if (!item.sfntBytes) return;
             const hwSlot = (idx === 3 ? 1 : 0) as 0 | 1;
             const res = await device.writeFontSlot(hwSlot, item.sfntBytes, onProgress);
+            deviceFontCrcsRef.current[hwSlot] = res.crc32c;
             await putCachedSfnt(res.crc32c, item.sfntBytes);
             setFontSlots((prev) =>
               prev.map((s, i) => (i === idx ? { ...item, crc32c: res.crc32c } : s)),

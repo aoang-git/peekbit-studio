@@ -4,16 +4,17 @@
 
 ## 当前状态（2026-11-28）
 
-- **所处阶段**：Phase 1（M2a）整体框架、双主题工作台与本地设备操作闭环已完成。
-- **已落地能力**：
-  - 按视觉参考稿更新 [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)（暗色默认 + 暖纸浅色双主题、PLA 橙 `#ff5b1c` 主色、单屏三区工作台）。
-  - 初始化 `peekbit-studio` npm workspace（`packages/peekbit-protocol` + `apps/web`）与自动化守卫（`arch-guard`、`spec-sync-check`）。
-  - `packages/peekbit-protocol` 完成 `BoardRegistry`、`CRC32C`、`COBS`、`UFW1`、`.ufs2` 校验与不跨 `1040 B` 分片、双通道传输（`LocalBridgeTransport` 优先探测 + `WebSerialTransport` 降级）与 `PeekBitClient`（握手、校时、外观同步、亮度预览、两步 Bootloader `.ufs2` 烧录/救砖），100% 通过 `PROTOCOL_VECTORS.json` 全部黄金测试向量。
-  - `apps/web` 完成 1:1 三区工作台 UI（`01 · Hardware` 硬件选择/连接/本地 `.ufs2` 拖拽烧录、`02 · Community` 占位展示、`03 · 资源管理` 底部控制台与 5 列配置抽屉及实机同步、4 个弹窗壳）。
-- **验证状态**：`npm run check`（`arch-guard` + `spec-sync-check` + `typecheck` + `vitest` 6/6 + `vite build`）全绿。
+- **所处阶段**：Phase 2.3 已在 `bar-279` 实机验收通过（`AgentTick_NV3007_279_428x142_USB` 全量配置、双槽 `SFNT v2` 字库与 32 槽 `SGPK v3` 媒体工坊均已实机跑通）。
+- **已落地并实机验证的能力**：
+  - 双主题三区工作台 + `FirmwarePanelRegistry`（绑定 `AgentTick_NV3007_279_428x142_USB`）+ 1:1 三界面仿真预览（主时钟 / 带表情 / Agent）。
+  - 全量真实配置读写（`0x37/0x38`、`0x3B/0x3C`、`0x50/0x51`、`0x52/0x53`、`0x54–0x56`、`0x58/0x59`、`0x60/0x61`、`0x5A`）+ 4 秒 `PING` 保活与 `SESSION_INVALID` 无感自愈。
+  - **字库工坊（`SFNT v2`）**：本地 `.ttf`/`.otf` 离线光栅化（`52×82` 1bpp `5,740 B`）、设备回读 + IndexedDB CRC 秒开缓存、快速切换 + 编辑角标、写入与清空。
+  - **媒体工坊（`SGPK v3`）**：本地 PNG/JPG/WebP/GIF 解码与 16 色量化（`125×91` 4bpp `ROW_RLE`/`RAW` 自动回退）、32 槽回读 + IndexedDB 缓存、拖拽换序、`▶` 10 秒租约实机播放、统一「一键写入」按 CRC 智能增量同步。
+  - 纯语义 `.pbtheme` v1 本地备份导出与导入（含参数、`fontPack`/`fontPack2`、`facePack`）。
+- **验证状态**：`npm run check`（`arch-guard` + `spec-sync-check` + `typecheck` + `vitest` 10/10 + `vite build`）全绿。
 
 ## 后续里程碑
 
-- **Phase 2（M2b）**：落地浏览器端 `SFNT v2` 字库光栅化、`SGPK v3` 16 色量化/RLE 压缩及 `0x70–0x77` 分块读写、蜂鸣器音效台与 `.pbtheme` v1 导入导出。
-- **Phase 3（M3）**：启动 `peekbit-daemon`（C# / .NET 10）开发并打通 `127.0.0.1:17307` Local Bridge 与 Agent / PC 监控联动。
-- **Phase 4（M4）**：确定服务器与对象存储方案后替换社区 `ICloudProvider` 占位实现。
+- **Step 2.4**：蜂鸣器音效台（`0x57 BUZZER_PLAY` + Web Audio 试听）。
+- **Phase 3**：启动 `peekbit-daemon`（C# / .NET 10 常驻后台、Local Bridge `127.0.0.1:17307`、`Agent_Status_Runtime` SSE 与槽位播放规则调度）。
+- **Phase 4**：确定服务器与对象存储方案后替换 `ICloudProvider` 接入正式社区与在线 `.ufs2` 分发。

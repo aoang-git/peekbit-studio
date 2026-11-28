@@ -11,6 +11,7 @@ import {
   type FontResourceInfo,
   type HandshakeResult,
   type IPeekBitTransport,
+  type MediaResourceInfo,
   type SyncAppearancePayload,
   type TransportChannel,
 } from '@peekbit/protocol';
@@ -302,6 +303,59 @@ export function useDeviceSession() {
     await clientRef.current.clearFontSlot(slot);
   }, []);
 
+  const getMediaResourceInfo = useCallback(async (): Promise<MediaResourceInfo | null> => {
+    if (!clientRef.current || !transportRef.current?.isConnected) return null;
+    try {
+      return await clientRef.current.getMediaResourceInfo();
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const readMediaPack = useCallback(
+    async (onProgress?: (pct: number) => void) => {
+      if (!clientRef.current || !transportRef.current?.isConnected) {
+        throw new Error('当前未连接设备');
+      }
+      transferBusyRef.current = true;
+      try {
+        return await clientRef.current.readMediaPack(onProgress);
+      } finally {
+        transferBusyRef.current = false;
+      }
+    },
+    [],
+  );
+
+  const writeMediaPack = useCallback(
+    async (body: Uint8Array, onProgress?: (pct: number, msg: string) => void) => {
+      if (!clientRef.current || !transportRef.current?.isConnected) {
+        throw new Error('当前未连接设备，请先连接串口后再写入媒体包');
+      }
+      transferBusyRef.current = true;
+      try {
+        return await clientRef.current.writeMediaPack(body, onProgress);
+      } finally {
+        transferBusyRef.current = false;
+      }
+    },
+    [],
+  );
+
+  const clearMediaPack = useCallback(async () => {
+    if (!clientRef.current || !transportRef.current?.isConnected) {
+      throw new Error('当前未连接设备');
+    }
+    await clientRef.current.clearMediaPack();
+  }, []);
+
+  const playMediaSlot = useCallback(async (slotIndex: number) => {
+    if (!clientRef.current || !transportRef.current?.isConnected) {
+      throw new Error('当前未连接设备');
+    }
+    await clientRef.current.playMediaSlot(slotIndex);
+  }, []);
+
   return {
     state,
     connect,
@@ -319,5 +373,10 @@ export function useDeviceSession() {
     readFontSlot,
     writeFontSlot,
     clearFontSlot,
+    getMediaResourceInfo,
+    readMediaPack,
+    writeMediaPack,
+    clearMediaPack,
+    playMediaSlot,
   };
 }
