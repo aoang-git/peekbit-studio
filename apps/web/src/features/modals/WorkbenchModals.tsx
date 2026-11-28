@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Check,
@@ -9,11 +9,21 @@ import {
   Trash2,
   Upload,
   X,
+  Zap,
 } from 'lucide-react';
-import { BoardRegistry, type BoardManifest } from '@peekbit/protocol';
+import {
+  BoardRegistry,
+  SFNT_TOTAL_BYTES,
+  type BoardManifest,
+} from '@peekbit/protocol';
 import { DeviceCase } from '@/components/DeviceCase';
 import { PixelSprite } from '@/components/PixelSprite';
 import { ScreenPreview } from '@/components/ScreenPreview';
+import {
+  loadLocalTtfFont,
+  rasterizeFontToSfnt,
+  type RasterizedSfntResult,
+} from '@/services/font/rasterizer';
 import type { AppearanceConfig, FontSlotItem, MediaSlotItem } from '@/types/workbench';
 
 const FONT_CHOICES = [
@@ -350,42 +360,164 @@ export function SlotEditorModal({
 export function FontTunerModal({
   open,
   slotIndex,
-  currentFont,
+  existingSlot,
+  isConnected,
   board,
   config,
   timeText,
   onClose,
-  onApply,
+  onApplyLocal,
+  onWriteToDevice,
+  onClearSlot,
 }: {
   open: boolean;
   slotIndex: number;
-  currentFont: string;
+  existingSlot: FontSlotItem | undefined;
+  isConnected: boolean;
   board: BoardManifest;
   config: AppearanceConfig;
   timeText: string;
   onClose: () => void;
-  onApply: (slotIndex: number, name: string, ff: string) => void;
+  onApplyLocal: (slotIndex: number, item: FontSlotItem) => void;
+  onWriteToDevice: (
+    slotIndex: number,
+    item: FontSlotItem,
+    onProgress: (pct: number, msg: string) => void,
+  ) => Promise<void>;
+  onClearSlot: (slotIndex: number) => Promise<void>;
 }) {
-  const [selectedFf, setSelectedFf] = useState(currentFont || "'Orbitron'");
+  const [selectedFf, setSelectedFf] = useState(existingSlot?.ff || "'Orbitron'");
+  const [customName, setCustomName] = useState(existingSlot?.name || 'Orbitron');
+  const [fontSize, setFontSize] = useState(74);
+  const [scaleX, setScaleX] = useState(1.0);
+  const [weight, setWeight] = useState(700);
+  const [offsetY, setOffsetY] = useState(2);
+  const [threshold, setThreshold] = useState(115);
+  const [dirty, setDirty] = useState(!existingSlot?.sfntBytes);
+  const [busyMsg, setBusyMsg] = useState<string | null>(null);
+  const [busyPct, setBusyPct] = useState(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setSelectedFf(existingSlot?.ff || "'Orbitron'");
+    setCustomName(existingSlot?.name || 'Orbitron');
+    setDirty(!existingSlot?.sfntBytes);
+    setBusyMsg(null);
+    setBusyPct(0);
+  }, [open, slotIndex, existingSlot]);
+
+  const rasterized: RasterizedSfntResult | null = useMemo(() => {
+    if (!open) return null;
+    if (!dirty && existingSlot?.sfntBytes && existingSlot.glyphUrls?.length === 10) {
+      return {
+        sfntBytes: existingSlot.sfntBytes,
+        crc32c: existingSlot.crc32c ?? 0,
+        glyphUrls: existingSlot.glyphUrls,
+        previewStripUrl: existingSlot.previewStripUrl ?? '',
+      };
+    }
+    try {
+      return rasterizeFontToSfnt({
+        fontFamily: selectedFf,
+        fontSize,
+        scaleX,
+        weight,
+        offsetY,
+        threshold,
+      });
+    } catch {
+      return null;
+    }
+  }, [
+    open,
+    dirty,
+    existingSlot,
+    selectedFf,
+    fontSize,
+    scaleX,
+    weight,
+    offsetY,
+    threshold,
+  ]);
+
   if (!open) return null;
 
-  const selectedObj =
-    FONT_CHOICES.find((x) => x.ff === selectedFf) ?? FONT_CHOICES[0];
+  const handleLoadTtf = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const loaded = await loadLocalTtfFont(file);
+      setSelectedFf(loaded.familyName);
+      setCustomName(loaded.displayName);
+      setDirty(true);
+    } catch (err) {
+      setBusyMsg(err instanceof Error ? err.message : '字体文件加载失败');
+    }
+  };
+
+  const buildSlotItem = (): FontSlotItem | null => {
+    if (!rasterized) return null;
+    return {
+      builtin: false,
+      name: customName,
+      ff: selectedFf,
+      sfntBytes: rasterized.sfntBytes,
+      crc32c: rasterized.crc32c,
+      previewStripUrl: rasterized.previewStripUrl,
+      glyphUrls: rasterized.glyphUrls,
+    };
+  };
+
+  const handleWriteDeviceClick = async () => {
+    const item = buildSlotItem();
+    if (!item) return;
+    setBusyMsg('正在写入设备…');
+    setBusyPct(2);
+    try {
+      await onWriteToDevice(slotIndex, item, (pct, msg) => {
+        setBusyPct(pct);
+        setBusyMsg(msg);
+      });
+      onClose();
+    } catch (err) {
+      setBusyMsg(err instanceof Error ? err.message : '写入设备失败');
+    }
+  };
+
+  const handleClearClick = async () => {
+    setBusyMsg('正在清空槽位…');
+    try {
+      await onClearSlot(slotIndex);
+      onClose();
+    } catch (err) {
+      setBusyMsg(err instanceof Error ? err.message : '清空失败');
+    }
+  };
 
   return (
     <div
       className="modal-wrap"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !busyMsg) onClose();
       }}
     >
       <div className="modal lg">
         <div className="m-head">
           <div>
-            <div className="eyebrow">Font Tuner · SFNT v2</div>
+            <div className="eyebrow">Font Forge · SFNT v2 (52×82 1bpp)</div>
             <h3>自定义字体槽 #{slotIndex - 1}</h3>
           </div>
-          <button className="btn icon" style={{ marginLeft: 'auto' }} onClick={onClose}>
+          {rasterized && (
+            <span className="chip mono" style={{ marginLeft: 'auto' }}>
+              {SFNT_TOTAL_BYTES} B · CRC 0x
+              {rasterized.crc32c.toString(16).toUpperCase().padStart(8, '0')}
+            </span>
+          )}
+          <button
+            className="btn icon"
+            style={{ marginLeft: rasterized ? 8 : 'auto' }}
+            onClick={onClose}
+          >
             <X className="ic" />
           </button>
         </div>
@@ -395,31 +527,73 @@ export function FontTunerModal({
           style={{ display: 'grid', gridTemplateColumns: '1fr 310px', gap: 20 }}
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {/* 1:1 1bpp 实际光栅化字形网格（0-9） */}
             <div
               style={{
                 borderRadius: 14,
                 background: '#050506',
-                padding: '28px 20px',
-                display: 'grid',
-                placeItems: 'center',
+                padding: 16,
+                border: '1px solid var(--line)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
               }}
             >
               <div
                 style={{
-                  fontFamily: selectedFf,
-                  fontSize: 88,
-                  fontWeight: 700,
-                  lineHeight: 1,
-                  color: '#fff',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  fontSize: 11.5,
                 }}
               >
-                01:48
+                <span className="mono muted">
+                  1:1 点阵预览（10 字形 × 52×82 1bpp MSB-first）
+                </span>
+                <span className="mono" style={{ color: 'var(--accent)' }}>
+                  {!dirty && existingSlot?.sfntBytes ? '当前为设备/缓存点阵' : customName}
+                </span>
               </div>
-              <small className="mono muted" style={{ marginTop: 10 }}>
-                {selectedObj.name.toUpperCase()} · SFNT v2 (5,740 B)
-              </small>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(5, 1fr)',
+                  gap: 8,
+                }}
+              >
+                {(rasterized?.glyphUrls ?? []).map((url, d) => (
+                  <div
+                    key={d}
+                    style={{
+                      background: '#0d0f13',
+                      border: '1px solid rgba(255,255,255,0.08)',
+                      borderRadius: 8,
+                      padding: '8px 6px 4px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 4,
+                    }}
+                  >
+                    <img
+                      src={url}
+                      alt={`字形 ${d}`}
+                      style={{
+                        width: 44,
+                        height: 70,
+                        imageRendering: 'pixelated',
+                        display: 'block',
+                      }}
+                    />
+                    <span className="mono muted" style={{ fontSize: 10 }}>
+                      {d}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
 
+            {/* 设备外壳联动预览 */}
             <div className="scr-frame bar">
               <ScreenPreview
                 board={board}
@@ -428,21 +602,69 @@ export function FontTunerModal({
                 override={{ sf: selectedFf }}
               />
             </div>
+
+            {busyMsg && (
+              <div className="flash-progress" style={{ marginTop: 0 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                  <span>{busyMsg}</span>
+                  {busyPct > 0 && <span className="mono">{busyPct}%</span>}
+                </div>
+                {busyPct > 0 && (
+                  <div className="flash-bar">
+                    <i style={{ width: `${busyPct}%` }} />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 12, fontWeight: 700 }}>选择预览字体</div>
-            <div style={{ display: 'grid', gap: 6 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* 导入本地 TTF/OTF */}
+            <div
+              className="ufs2-drop"
+              style={{ marginTop: 0, padding: 12, cursor: 'pointer' }}
+              onClick={() => fileInputRef.current?.click()}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                void handleLoadTtf(e.dataTransfer.files?.[0]);
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Upload style={{ width: 18, height: 18, color: 'var(--accent)', flex: 'none' }} />
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 12.5 }}>导入本地 TTF / OTF 字体</div>
+                  <div className="muted" style={{ fontSize: 11 }}>
+                    拖拽或点击选择，浏览器离线生成 5,740 B 点阵
+                  </div>
+                </div>
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".ttf,.otf,.woff,.woff2"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  void handleLoadTtf(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+
+            {/* 快速预设字体 */}
+            <div style={{ fontSize: 12, fontWeight: 700 }}>或快速选用内置预设</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
               {FONT_CHOICES.map((f) => (
                 <button
                   key={f.ff}
-                  onClick={() => setSelectedFf(f.ff)}
+                  onClick={() => {
+                    setSelectedFf(f.ff);
+                    setCustomName(f.name);
+                    setDirty(true);
+                  }}
                   style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    padding: '8px 10px',
-                    borderRadius: 10,
+                    padding: '6px 8px',
+                    borderRadius: 9,
                     border:
                       f.ff === selectedFf
                         ? '1px solid var(--accent)'
@@ -452,49 +674,119 @@ export function FontTunerModal({
                     textAlign: 'left',
                   }}
                 >
-                  <b style={{ fontFamily: f.ff, fontSize: 20, width: 64 }}>0148</b>
-                  <div>
-                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>{f.name}</div>
-                    <div className="muted" style={{ fontSize: 11 }}>
-                      {f.by}
-                    </div>
+                  <div style={{ fontFamily: f.ff, fontSize: 16, fontWeight: 700 }}>0148</div>
+                  <div className="muted" style={{ fontSize: 10.5 }}>
+                    {f.name}
                   </div>
                 </button>
               ))}
             </div>
-            <div
-              style={{
-                marginTop: 6,
-                border: '1.5px dashed var(--line-2)',
-                borderRadius: 12,
-                padding: 12,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                fontSize: 12,
-                color: 'var(--muted)',
-              }}
-            >
-              <Upload style={{ width: 18, height: 18, color: 'var(--accent)' }} />
-              <span>TTF → SFNT v2 点阵光栅化将在第二阶段接入</span>
+
+            {/* 真实光栅化微调参数 */}
+            <div className="cfg" style={{ gap: 8 }}>
+              <div className="cfg-row">
+                <label>字号</label>
+                <input
+                  type="range"
+                  min={48}
+                  max={96}
+                  value={fontSize}
+                  onChange={(e) => {
+                    setFontSize(Number(e.target.value));
+                    setDirty(true);
+                  }}
+                />
+                <span className="val">{fontSize}px</span>
+              </div>
+              <div className="cfg-row">
+                <label>横向缩放</label>
+                <input
+                  type="range"
+                  min={60}
+                  max={130}
+                  value={Math.round(scaleX * 100)}
+                  onChange={(e) => {
+                    setScaleX(Number(e.target.value) / 100);
+                    setDirty(true);
+                  }}
+                />
+                <span className="val">{Math.round(scaleX * 100)}%</span>
+              </div>
+              <div className="cfg-row">
+                <label>字重</label>
+                <input
+                  type="range"
+                  min={400}
+                  max={900}
+                  step={100}
+                  value={weight}
+                  onChange={(e) => {
+                    setWeight(Number(e.target.value));
+                    setDirty(true);
+                  }}
+                />
+                <span className="val">{weight}</span>
+              </div>
+              <div className="cfg-row">
+                <label>垂直偏移</label>
+                <input
+                  type="range"
+                  min={-16}
+                  max={16}
+                  value={offsetY}
+                  onChange={(e) => {
+                    setOffsetY(Number(e.target.value));
+                    setDirty(true);
+                  }}
+                />
+                <span className="val">{offsetY}px</span>
+              </div>
+              <div className="cfg-row">
+                <label>二值阈值</label>
+                <input
+                  type="range"
+                  min={30}
+                  max={220}
+                  value={threshold}
+                  onChange={(e) => {
+                    setThreshold(Number(e.target.value));
+                    setDirty(true);
+                  }}
+                />
+                <span className="val">{threshold}</span>
+              </div>
             </div>
           </div>
         </div>
 
         <div className="m-foot">
-          <span className="spacer" />
-          <button className="btn" onClick={onClose}>
-            取消
-          </button>
           <button
-            className="btn primary"
+            className="btn ghost danger"
+            onClick={() => void handleClearClick()}
+          >
+            <Trash2 className="ic" />
+            清空槽位
+          </button>
+          <span className="spacer" />
+          <button
+            className="btn"
             onClick={() => {
-              onApply(slotIndex, selectedObj.name, selectedObj.ff);
+              const item = buildSlotItem();
+              if (item) onApplyLocal(slotIndex, item);
               onClose();
             }}
           >
             <Check className="ic" />
-            应用到槽位
+            存入本机配置区
+          </button>
+          <button
+            className="btn primary"
+            disabled={!isConnected || !rasterized}
+            title={isConnected ? '写入 5,740 B SFNT v2 到实机 Flash' : '请先连接设备串口'}
+            onClick={() => void handleWriteDeviceClick()}
+          >
+            <Zap className="ic" />
+            写入设备槽 #{slotIndex - 1}
           </button>
         </div>
       </div>

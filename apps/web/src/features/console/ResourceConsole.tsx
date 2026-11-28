@@ -4,6 +4,7 @@ import {
   Download,
   FolderOpen,
   Image as ImageIcon,
+  Pencil,
   Plus,
   Share2,
   SlidersHorizontal,
@@ -38,6 +39,7 @@ interface ResourceConsoleProps {
   syncing: boolean;
   onChangeConfig: (updater: (prev: AppearanceConfig) => AppearanceConfig) => void;
   onSelectFontSlot: (index: number) => void;
+  onEditFontSlot: (index: number) => void;
   onOpenSlotEditor: (index: number) => void;
   onPreviewBrightness: (percent: number) => void;
   onSyncToDevice: () => void;
@@ -68,6 +70,7 @@ export function ResourceConsole({
   syncing,
   onChangeConfig,
   onSelectFontSlot,
+  onEditFontSlot,
   onOpenSlotEditor,
   onPreviewBrightness,
   onSyncToDevice,
@@ -110,6 +113,7 @@ export function ResourceConsole({
                 board={board}
                 timeText={timeText}
                 config={config}
+                customGlyphUrls={fontSlots[activeFontSlot]?.glyphUrls}
                 applyBrightness
               />
             </DeviceCase>
@@ -135,15 +139,66 @@ export function ResourceConsole({
           <div className="pair">
             {fontSlots.map((slot, idx) => {
               const active = idx === activeFontSlot;
+              const hasContent = Boolean(slot.previewStripUrl || slot.sfntBytes || slot.ff);
+              const showEditBadge = !slot.builtin && hasContent;
               return (
-                <button
+                <div
                   key={idx}
-                  className={`font-slot${active ? ' active' : ''}${slot.ff ? '' : ' empty'}`}
+                  role="button"
+                  tabIndex={0}
+                  className={`font-slot${active ? ' active' : ''}${hasContent ? '' : ' empty'}`}
                   onClick={() => onSelectFontSlot(idx)}
-                  title={slot.builtin ? `内置字体：${slot.name}` : '自定义 SFNT v2 字体槽'}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') onSelectFontSlot(idx);
+                  }}
+                  style={{ cursor: 'pointer' }}
+                  title={
+                    slot.builtin
+                      ? `内置字体：${slot.name}`
+                      : hasContent
+                        ? `点击切换至 ${slot.name || `自定义槽 ${idx - 1}`}，点击右上角图标编辑`
+                        : `点击打开自定义字库槽 ${idx - 1} 编辑器`
+                  }
                 >
+                  {showEditBadge && (
+                    <button
+                      type="button"
+                      title="编辑该自定义字体槽"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEditFontSlot(idx);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: 3,
+                        right: 3,
+                        width: 18,
+                        height: 18,
+                        borderRadius: 5,
+                        background: 'var(--panel)',
+                        border: '1px solid var(--line-2)',
+                        color: 'var(--text-2)',
+                        display: 'grid',
+                        placeItems: 'center',
+                        zIndex: 2,
+                      }}
+                    >
+                      <Pencil style={{ width: 10, height: 10 }} />
+                    </button>
+                  )}
                   <span className="smpw">
-                    {slot.ff ? (
+                    {slot.previewStripUrl ? (
+                      <img
+                        src={slot.previewStripUrl}
+                        alt={slot.name}
+                        style={{
+                          height: 18,
+                          width: 'auto',
+                          imageRendering: 'pixelated',
+                          display: 'block',
+                        }}
+                      />
+                    ) : slot.ff ? (
                       <span className="smp" style={{ fontFamily: slot.ff }}>
                         {hmText}
                       </span>
@@ -152,7 +207,7 @@ export function ResourceConsole({
                     )}
                   </span>
                   <span className="nm">{slot.name || `自定义槽 ${idx - 1}`}</span>
-                </button>
+                </div>
               );
             })}
           </div>

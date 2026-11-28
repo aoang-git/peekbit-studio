@@ -362,4 +362,65 @@ describe('BoardRegistry 与 UFS2 分片规则', () => {
     // 0x61 STATUS_CLEAR: 12 B
     expect(buildStatusClearPayload(2, 5, 0).length).toBe(12);
   });
+
+  it('SFNT v2 5,740 B 点阵编解码与 0x70-0x76 载荷格式应精确一致', async () => {
+    const {
+      SFNT_GLYPH_HEIGHT,
+      SFNT_GLYPH_WIDTH,
+      SFNT_TOTAL_BYTES,
+      buildFontBeginPayload,
+      buildFontClearPayload,
+      buildFontReadPayload,
+      buildFontWritePayload,
+      computeSfntCrc32c,
+      decodeSfntV2Glyph,
+      encodeSfntV2,
+      parseFontInfoResponse,
+      parseFontReadResponse,
+    } = await import('../src/index');
+
+    const glyphs = Array.from({ length: 10 }, (_, g) => {
+      const px = new Uint8Array(SFNT_GLYPH_WIDTH * SFNT_GLYPH_HEIGHT);
+      px[g] = 1; // 标记首行第 g 个像素
+      px[(SFNT_GLYPH_HEIGHT - 1) * SFNT_GLYPH_WIDTH + (SFNT_GLYPH_WIDTH - 1)] = 1;
+      return px;
+    });
+
+    const encoded = encodeSfntV2(glyphs);
+    expect(encoded.length).toBe(SFNT_TOTAL_BYTES);
+    const crc = computeSfntCrc32c(encoded);
+    expect(crc).not.toBe(0);
+
+    for (let g = 0; g < 10; g++) {
+      const decoded = decodeSfntV2Glyph(encoded, g);
+      expect(decoded[g]).toBe(1);
+      expect(decoded[(SFNT_GLYPH_HEIGHT - 1) * SFNT_GLYPH_WIDTH + (SFNT_GLYPH_WIDTH - 1)]).toBe(1);
+      expect(decoded[(g + 1) % 10]).toBe(0);
+    }
+
+    expect(buildFontBeginPayload(0, crc).length).toBe(9);
+    expect(buildFontWritePayload(1, 248, encoded.subarray(0, 248)).length).toBe(252);
+    expect(buildFontReadPayload(0, 0, 248).length).toBe(5);
+    expect(buildFontClearPayload(1)).toEqual(new Uint8Array([2, 1]));
+
+    const infoBuf = new Uint8Array(28);
+    infoBuf[0] = 2;
+    infoBuf[1] = 2;
+    new DataView(infoBuf.buffer).setUint16(2, SFNT_TOTAL_BYTES, true);
+    new DataView(infoBuf.buffer).setUint16(4, 248, true);
+    infoBuf[8] = 1; // slot 0 avail
+    new DataView(infoBuf.buffer).setUint32(14, crc, true);
+    const info = parseFontInfoResponse(infoBuf);
+    expect(info.slots[0].available).toBe(true);
+    expect(info.slots[0].crc32c).toBe(crc);
+
+    const readResp = new Uint8Array(5 + 16);
+    readResp[0] = 2;
+    readResp[1] = 0;
+    readResp[4] = 16;
+    readResp.set(encoded.subarray(0, 16), 5);
+    const chunk = parseFontReadResponse(readResp);
+    expect(chunk.count).toBe(16);
+    expect(chunk.data[0]).toBe(encoded[0]);
+  });
 });

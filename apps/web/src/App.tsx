@@ -19,6 +19,8 @@ import type {
   FirmwareCatalogItem,
 } from '@/services/cloud/types';
 import { useDeviceSession } from '@/services/device/useDeviceSession';
+import { renderSfntToDataUrls } from '@/services/font/rasterizer';
+import { getCachedSfnt, putCachedSfnt } from '@/services/font/resourceCache';
 import {
   buildPbThemeV1,
   downloadPbThemeV1,
@@ -226,7 +228,43 @@ export function App() {
         : prev.badgePos,
       startupBeep: faceExt ? faceExt.startupBeep : prev.startupBeep,
     }));
-    showToast('已从设备回读全部持久化配置（0x37 / 0x3B / 0x50 / 0x52 / 0x54 / 0x58）');
+
+    // 同时探测并回读 SFNT v2 双槽字库（命中 IndexedDB CRC 缓存时秒开）
+    const fontInfo = await device.getFontResourceInfo();
+    if (fontInfo) {
+      for (const s of fontInfo.slots) {
+        if (!s.available || s.incompatible) continue;
+        try {
+          let bytes = await getCachedSfnt(s.crc32c);
+          if (!bytes) {
+            const readRes = await device.readFontSlot(s.slot);
+            bytes = readRes.bytes;
+            await putCachedSfnt(s.crc32c, bytes);
+          }
+          const rendered = renderSfntToDataUrls(bytes);
+          const targetIdx = s.slot === 0 ? 2 : 3;
+          setFontSlots((prev) =>
+            prev.map((item, idx) =>
+              idx === targetIdx
+                ? {
+                    builtin: false,
+                    name: `设备字库 ${s.slot + 1}`,
+                    ff: "'Chakra Petch'",
+                    sfntBytes: bytes!,
+                    crc32c: s.crc32c,
+                    previewStripUrl: rendered.previewStripUrl,
+                    glyphUrls: rendered.glyphUrls,
+                  }
+                : item,
+            ),
+          );
+        } catch {
+          // 单槽回读失败不影响主配置显示
+        }
+      }
+    }
+
+    showToast('已从设备回读全部持久化配置与自定义字库');
   };
 
   const handleSelectBoard = async (board: BoardManifest) => {
@@ -277,6 +315,7 @@ export function App() {
         animation: config.animation,
         savedOrientation: config.savedOrientation,
         durationSeconds: config.durationSeconds,
+        fontCrc: fontSlots[activeFontSlot]?.crc32c ?? 0,
         clockColors: config.clockColors,
         cardEnabled: config.cardEnabled,
         cardBgHex: config.cardBgHex,
@@ -406,9 +445,14 @@ export function App() {
 
   const handleSelectFontSlot = (idx: number) => {
     const slot = fontSlots[idx];
-    if (slot.builtin) {
+    const hasContent = Boolean(slot.builtin || slot.previewStripUrl || slot.sfntBytes || slot.ff);
+    if (hasContent) {
       setActiveFontSlot(idx);
-      setConfig((prev) => ({ ...prev, fontA: slot.ff }));
+      setConfig((prev) => ({
+        ...prev,
+        skin: idx,
+        fontA: slot.ff || prev.fontA,
+      }));
     } else {
       setEditingFontIdx(idx);
     }
@@ -516,6 +560,7 @@ export function App() {
           syncing={syncing}
           onChangeConfig={setConfig}
           onSelectFontSlot={handleSelectFontSlot}
+          onEditFontSlot={(idx) => setEditingFontIdx(idx)}
           onOpenSlotEditor={(idx) => setEditingSlotIdx(idx)}
           onPreviewBrightness={(pct) => void device.previewBrightness(pct)}
           onSyncToDevice={() => void handleSyncToDevice()}
@@ -577,17 +622,45 @@ export function App() {
         <FontTunerModal
           open
           slotIndex={editingFontIdx}
-          currentFont={fontSlots[editingFontIdx]?.ff ?? ''}
+          existingSlot={fontSlots[editingFontIdx]}
+          isConnected={isConnected}
           board={selectedBoard}
           config={config}
           timeText={timeText}
           onClose={() => setEditingFontIdx(null)}
-          onApply={(idx, name, ff) => {
+          onApplyLocal={(idx, item) => {
+            setFontSlots((prev) => prev.map((s, i) => (i === idx ? item : s)));
+            setActiveFontSlot(idx);
+            setConfig((prev) => ({ ...prev, skin: idx, fontA: item.ff }));
+            showToast(`已将「${item.name}」暂存到自定义槽 ${idx - 1}`);
+          }}
+          onWriteToDevice={async (idx, item, onProgress) => {
+            if (!item.sfntBytes) return;
+            const hwSlot = (idx === 3 ? 1 : 0) as 0 | 1;
+            const res = await device.writeFontSlot(hwSlot, item.sfntBytes, onProgress);
+            await putCachedSfnt(res.crc32c, item.sfntBytes);
             setFontSlots((prev) =>
-              prev.map((s, i) => (i === idx ? { builtin: false, name, ff } : s)),
+              prev.map((s, i) => (i === idx ? { ...item, crc32c: res.crc32c } : s)),
             );
             setActiveFontSlot(idx);
-            setConfig((prev) => ({ ...prev, fontA: ff }));
+            setConfig((prev) => ({ ...prev, skin: idx, fontA: item.ff }));
+            showToast(`自定义字库槽 ${hwSlot + 1} 已写入实机并校验通过！`);
+          }}
+          onClearSlot={async (idx) => {
+            const hwSlot = (idx === 3 ? 1 : 0) as 0 | 1;
+            if (isConnected) {
+              await device.clearFontSlot(hwSlot);
+            }
+            setFontSlots((prev) =>
+              prev.map((s, i) =>
+                i === idx ? { builtin: false, name: '', ff: '' } : s,
+              ),
+            );
+            if (activeFontSlot === idx) {
+              setActiveFontSlot(0);
+              setConfig((prev) => ({ ...prev, skin: 0, fontA: "'Chakra Petch'" }));
+            }
+            showToast(`已清空自定义字库槽 ${hwSlot + 1}`);
           }}
         />
       )}

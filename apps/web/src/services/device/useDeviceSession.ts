@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   LocalBridgeTransport,
   PeekBitClient,
@@ -8,6 +8,7 @@ import {
   type BoardManifest,
   type DeviceReadbackConfig,
   type FlashProgress,
+  type FontResourceInfo,
   type HandshakeResult,
   type IPeekBitTransport,
   type SyncAppearancePayload,
@@ -29,6 +30,7 @@ export function useDeviceSession() {
   const clientRef = useRef<PeekBitClient | null>(null);
   const bootPortResolverRef = useRef<(() => void) | null>(null);
   const bootPortRejecterRef = useRef<((err: Error) => void) | null>(null);
+  const transferBusyRef = useRef(false);
 
   const [state, setState] = useState<DeviceSessionState>({
     status: 'disconnected',
@@ -39,6 +41,18 @@ export function useDeviceSession() {
     waitingBootPort: false,
     errorText: null,
   });
+
+  // 每 4 秒发送一次 0x25 PING 保活（固件 USB 应用会话 10 秒无通信会失效）；资源/固件传输期间自动暂停
+  useEffect(() => {
+    if (state.status !== 'connected' || state.handshake?.isBootloader) return;
+    const timer = window.setInterval(() => {
+      if (transferBusyRef.current) return;
+      const client = clientRef.current;
+      if (!client || !transportRef.current?.isConnected) return;
+      void client.ping().catch(() => {});
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [state.status, state.handshake?.isBootloader]);
 
   const disconnect = useCallback(async () => {
     if (transportRef.current) {
@@ -161,6 +175,7 @@ export function useDeviceSession() {
         errorText: null,
       }));
 
+      transferBusyRef.current = true;
       try {
         const result = await clientRef.current.flashUfs2(bytes, {
           expectedBoard,
@@ -187,6 +202,8 @@ export function useDeviceSession() {
           errorText: msg,
         }));
         throw err;
+      } finally {
+        transferBusyRef.current = false;
       }
     },
     [],
@@ -235,6 +252,56 @@ export function useDeviceSession() {
     await clientRef.current.factoryReset();
   }, []);
 
+  const getFontResourceInfo = useCallback(async (): Promise<FontResourceInfo | null> => {
+    if (!clientRef.current || !transportRef.current?.isConnected) return null;
+    try {
+      return await clientRef.current.getFontResourceInfo();
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const readFontSlot = useCallback(
+    async (slot: 0 | 1, onProgress?: (pct: number) => void) => {
+      if (!clientRef.current || !transportRef.current?.isConnected) {
+        throw new Error('当前未连接设备');
+      }
+      transferBusyRef.current = true;
+      try {
+        return await clientRef.current.readFontSlot(slot, onProgress);
+      } finally {
+        transferBusyRef.current = false;
+      }
+    },
+    [],
+  );
+
+  const writeFontSlot = useCallback(
+    async (
+      slot: 0 | 1,
+      sfntBytes: Uint8Array,
+      onProgress?: (pct: number, msg: string) => void,
+    ) => {
+      if (!clientRef.current || !transportRef.current?.isConnected) {
+        throw new Error('当前未连接设备，请先连接串口后再写入字库');
+      }
+      transferBusyRef.current = true;
+      try {
+        return await clientRef.current.writeFontSlot(slot, sfntBytes, onProgress);
+      } finally {
+        transferBusyRef.current = false;
+      }
+    },
+    [],
+  );
+
+  const clearFontSlot = useCallback(async (slot: 0 | 1) => {
+    if (!clientRef.current || !transportRef.current?.isConnected) {
+      throw new Error('当前未连接设备');
+    }
+    await clientRef.current.clearFontSlot(slot);
+  }, []);
+
   return {
     state,
     connect,
@@ -248,5 +315,9 @@ export function useDeviceSession() {
     previewAgentStatus,
     clearAgentStatus,
     factoryReset,
+    getFontResourceInfo,
+    readFontSlot,
+    writeFontSlot,
+    clearFontSlot,
   };
 }

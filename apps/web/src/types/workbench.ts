@@ -84,6 +84,10 @@ export interface FontSlotItem {
   builtin: boolean;
   name: string;
   ff: string;
+  sfntBytes?: Uint8Array;
+  crc32c?: number;
+  previewStripUrl?: string;
+  glyphUrls?: string[];
 }
 
 export interface MediaSlotItem {

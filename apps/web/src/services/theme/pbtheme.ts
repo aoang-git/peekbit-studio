@@ -1,4 +1,11 @@
-import type { BoardManifest } from '@peekbit/protocol';
+import {
+  SFNT_TOTAL_BYTES,
+  base64ToBytes,
+  bytesToBase64,
+  computeSfntCrc32c,
+  type BoardManifest,
+} from '@peekbit/protocol';
+import { renderSfntToDataUrls } from '@/services/font/rasterizer';
 import {
   buildDefaultAppearance,
   type AppearanceConfig,
@@ -50,8 +57,11 @@ export interface PbThemeV1Package {
   };
   statusStyle: AppearanceConfig['agentStyle'];
   requiredActions: Array<{ key: string; requiredFeatures: number }>;
+  /** 符合 RESOURCE_FORMATS.md 的双槽 SFNT v2 Base64（每槽 5,740 B） */
+  fontPack?: string;
+  fontPack2?: string;
   studioWorkspace?: {
-    fontSlots: FontSlotItem[];
+    fontSlots: Array<{ builtin: boolean; name: string; ff: string }>;
     mediaSlots: MediaSlotItem[];
   };
 }
@@ -107,8 +117,18 @@ export function buildPbThemeV1(params: {
     },
     statusStyle: config.agentStyle,
     requiredActions: [],
+    fontPack: params.fontSlots[2]?.sfntBytes
+      ? bytesToBase64(params.fontSlots[2].sfntBytes)
+      : undefined,
+    fontPack2: params.fontSlots[3]?.sfntBytes
+      ? bytesToBase64(params.fontSlots[3].sfntBytes)
+      : undefined,
     studioWorkspace: {
-      fontSlots: params.fontSlots,
+      fontSlots: params.fontSlots.map((f) => ({
+        builtin: f.builtin,
+        name: f.name,
+        ff: f.ff,
+      })),
       mediaSlots: params.mediaSlots,
     },
   };
@@ -188,10 +208,45 @@ export function parsePbThemeV1(rawText: string): {
     agentStyle: pkg.statusStyle ? { ...base.agentStyle, ...pkg.statusStyle } : base.agentStyle,
   };
 
+  const hydrateFontSlot = (
+    baseSlot: { builtin: boolean; name: string; ff: string },
+    b64?: string,
+  ): FontSlotItem => {
+    if (!b64) return { ...baseSlot };
+    try {
+      const bytes = base64ToBytes(b64);
+      if (bytes.length === SFNT_TOTAL_BYTES) {
+        const crc = computeSfntCrc32c(bytes);
+        const rendered = renderSfntToDataUrls(bytes);
+        return {
+          ...baseSlot,
+          sfntBytes: bytes,
+          crc32c: crc,
+          previewStripUrl: rendered.previewStripUrl,
+          glyphUrls: rendered.glyphUrls,
+        };
+      }
+    } catch {
+      // 忽略损坏的 Base64
+    }
+    return { ...baseSlot };
+  };
+
+  let restoredFontSlots: FontSlotItem[] | undefined;
+  if (pkg.studioWorkspace?.fontSlots && pkg.studioWorkspace.fontSlots.length === 4) {
+    restoredFontSlots = pkg.studioWorkspace.fontSlots.map((s, idx) =>
+      idx === 2
+        ? hydrateFontSlot(s, pkg.fontPack)
+        : idx === 3
+          ? hydrateFontSlot(s, pkg.fontPack2)
+          : { ...s },
+    );
+  }
+
   return {
     pkg,
     config,
-    fontSlots: pkg.studioWorkspace?.fontSlots,
+    fontSlots: restoredFontSlots,
     mediaSlots: pkg.studioWorkspace?.mediaSlots,
   };
 }

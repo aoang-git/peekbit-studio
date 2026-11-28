@@ -38,6 +38,20 @@ import {
   type Ufs2DeviceInfo,
 } from './commands';
 import { FirmwareRegistry, UFW1_FEATURES } from './firmwares/registry';
+import {
+  RESOURCE_MAX_CHUNK_BYTES,
+  SFNT_TOTAL_BYTES,
+  buildFontBeginPayload,
+  buildFontClearPayload,
+  buildFontInfoPayload,
+  buildFontKindOnlyPayload,
+  buildFontReadPayload,
+  buildFontWritePayload,
+  computeSfntCrc32c,
+  parseFontInfoResponse,
+  parseFontReadResponse,
+  type FontResourceInfo,
+} from './sfnt';
 import type { IPeekBitTransport } from './transport/types';
 import {
   parseUfs2Package,
@@ -95,6 +109,7 @@ export interface SyncAppearancePayload {
   animation: number;
   savedOrientation: number;
   durationSeconds: number;
+  fontCrc?: number;
   // 0x3C SET_CLOCK_COLOR_PROFILE
   clockColors: Array<{ mode: ClockColorMode; topHex: string; bottomHex: string }>;
   // 0x51 SET_CLOCK_STYLE
@@ -140,12 +155,37 @@ export class PeekBitClient {
     cmd: number,
     payload?: Uint8Array,
     timeoutMs = 2500,
+    allowSessionRecover = true,
   ): Promise<Uint8Array> {
     const resp = await this.transport.request(cmd, payload, timeoutMs);
+    if (
+      resp.status === UFW1_STATUS.SESSION_INVALID &&
+      allowSessionRecover &&
+      cmd !== UFW1_CMD.HELLO
+    ) {
+      // USB 应用会话 10 s 无通信会自动失效；静默重发 HELLO 恢复会话并重试一次原命令
+      const nonce = (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+      const helloResp = await this.transport.request(
+        UFW1_CMD.HELLO,
+        buildHelloPayload(nonce),
+        2500,
+      );
+      if (helloResp.status === UFW1_STATUS.OK) {
+        const retry = await this.transport.request(cmd, payload, timeoutMs);
+        if (retry.status === UFW1_STATUS.OK) {
+          return retry.data;
+        }
+        throw new Error(formatStatusError(retry.status, retry.data));
+      }
+    }
     if (resp.status !== UFW1_STATUS.OK) {
       throw new Error(formatStatusError(resp.status, resp.data));
     }
     return resp.data;
+  }
+
+  async ping(): Promise<void> {
+    await this.sendChecked(UFW1_CMD.PING, undefined, 1500);
   }
 
   async handshake(): Promise<HandshakeResult> {
@@ -299,7 +339,7 @@ export class PeekBitClient {
           animation: config.animation,
           savedOrientation: config.savedOrientation,
           durationSeconds: config.durationSeconds,
-          fontCrc: 0,
+          fontCrc: config.skin >= 2 ? (config.fontCrc ?? 0) : 0,
         }),
         3000,
       );
@@ -413,6 +453,169 @@ export class PeekBitClient {
 
   async factoryReset(): Promise<void> {
     await this.sendChecked(UFW1_CMD.FACTORY_RESET, undefined, 4000);
+  }
+
+  /**
+   * 查询设备 SFNT v2 双槽字库信息（0x70 kind=2）
+   */
+  async getFontResourceInfo(): Promise<FontResourceInfo> {
+    const data = await this.sendChecked(
+      UFW1_CMD.RESOURCE_INFO,
+      buildFontInfoPayload(),
+      2500,
+    );
+    return parseFontInfoResponse(data);
+  }
+
+  /**
+   * 分块回读设备指定槽位（0 或 1）的完整 5,740 B SFNT v2 字库并校验 CRC32C
+   */
+  async readFontSlot(
+    slot: 0 | 1,
+    onProgress?: (percent: number) => void,
+  ): Promise<{ bytes: Uint8Array; crc32c: number }> {
+    const info = await this.getFontResourceInfo();
+    const slotInfo = info.slots[slot];
+    if (!slotInfo.available) {
+      throw new Error(`设备自定义字库槽 ${slot + 1} 为空`);
+    }
+
+    const total = info.fontBytes || SFNT_TOTAL_BYTES;
+    const chunkMax = Math.min(info.chunkMax || RESOURCE_MAX_CHUNK_BYTES, RESOURCE_MAX_CHUNK_BYTES);
+    const out = new Uint8Array(total);
+    let offset = 0;
+
+    while (offset < total) {
+      const count = Math.min(chunkMax, total - offset);
+      const data = await this.sendChecked(
+        UFW1_CMD.RESOURCE_READ,
+        buildFontReadPayload(slot, offset, count),
+        2500,
+      );
+      const chunk = parseFontReadResponse(data);
+      if (chunk.offset !== offset) {
+        throw new Error(`字库回读偏移不匹配：期望 ${offset}，实际 ${chunk.offset}`);
+      }
+      out.set(chunk.data, offset);
+      offset += chunk.count;
+      onProgress?.(Math.min(100, Math.round((offset / total) * 100)));
+    }
+
+    const actualCrc = computeSfntCrc32c(out);
+    if (slotInfo.crc32c !== 0 && actualCrc !== slotInfo.crc32c) {
+      throw new Error(
+        `字库回读 CRC32C 校验失败：期望 0x${slotInfo.crc32c.toString(16)}，实际 0x${actualCrc.toString(16)}`,
+      );
+    }
+    return { bytes: out, crc32c: actualCrc };
+  }
+
+  /**
+   * 写入 5,740 B SFNT v2 字库到设备槽 0 或槽 1（BEGIN -> 248B WRITE + 重试 -> COMMIT + 回读校验）
+   */
+  async writeFontSlot(
+    slot: 0 | 1,
+    sfntBytes: Uint8Array,
+    onProgress?: (percent: number, message: string) => void,
+  ): Promise<{ crc32c: number; generation: number }> {
+    const crc = computeSfntCrc32c(sfntBytes);
+    onProgress?.(2, `正在准备写入自定义字体槽 ${slot + 1}（5.6 KB）…`);
+
+    await this.sendChecked(
+      UFW1_CMD.RESOURCE_BEGIN,
+      buildFontBeginPayload(slot, crc),
+      4000,
+    );
+
+    let offset = 0;
+    try {
+      while (offset < sfntBytes.length) {
+        const size = Math.min(RESOURCE_MAX_CHUNK_BYTES, sfntBytes.length - offset);
+        const chunk = sfntBytes.subarray(offset, offset + size);
+
+        let lastErr: unknown;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            await this.sendChecked(
+              UFW1_CMD.RESOURCE_WRITE,
+              buildFontWritePayload(slot, offset, chunk),
+              4000,
+            );
+            lastErr = null;
+            break;
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+        if (lastErr) {
+          throw new Error(
+            `写入字库分片失败（offset=${offset}）：${lastErr instanceof Error ? lastErr.message : String(lastErr)}`,
+          );
+        }
+
+        offset += size;
+        const pct = 5 + Math.round((offset / sfntBytes.length) * 85);
+        onProgress?.(pct, `正在写入字库点阵（${offset} / ${sfntBytes.length} B）…`);
+      }
+
+      onProgress?.(94, '正在校验 CRC32C 并提交字库到 Flash…');
+      await this.sendChecked(
+        UFW1_CMD.RESOURCE_COMMIT,
+        buildFontKindOnlyPayload(),
+        6000,
+      );
+    } catch (err) {
+      await this.sendChecked(
+        UFW1_CMD.RESOURCE_ABORT,
+        buildFontKindOnlyPayload(),
+        2000,
+      ).catch(() => {});
+      throw err;
+    }
+
+    // 0x73 COMMIT 后固件在主循环异步写页头与校验 CRC，轮询 0x77 RESOURCE_PENDING 直至空闲
+    const deadline = Date.now() + 6000;
+    let verified = await this.getFontResourceInfo();
+    while (
+      Date.now() < deadline &&
+      (!verified.slots[slot].available || verified.slots[slot].crc32c !== crc)
+    ) {
+      let pending = false;
+      try {
+        const pData = await this.sendChecked(
+          UFW1_CMD.RESOURCE_PENDING,
+          buildFontKindOnlyPayload(),
+          2000,
+        );
+        pending = pData.length > 0 && pData[0] !== 0;
+      } catch {
+        pending = false;
+      }
+      await new Promise((r) => setTimeout(r, pending ? 150 : 120));
+      verified = await this.getFontResourceInfo();
+      if (!pending && verified.slots[slot].available && verified.slots[slot].crc32c === crc) {
+        break;
+      }
+    }
+
+    const slotInfo = verified.slots[slot];
+    if (!slotInfo.available || slotInfo.crc32c !== crc) {
+      throw new Error('字库提交后校验未通过，请重试');
+    }
+
+    onProgress?.(100, `自定义字体槽 ${slot + 1} 写入并校验完成！`);
+    return { crc32c: crc, generation: slotInfo.generation };
+  }
+
+  /**
+   * 清空设备指定自定义字库槽（0x76 kind=2）
+   */
+  async clearFontSlot(slot: 0 | 1): Promise<void> {
+    await this.sendChecked(
+      UFW1_CMD.RESOURCE_CLEAR,
+      buildFontClearPayload(slot),
+      4000,
+    );
   }
 
   async flashUfs2(

@@ -25,6 +25,8 @@ export interface ScreenPreviewProps {
     sf?: string;
     cardEnabled?: boolean;
   };
+  /** 当选中自定义 SFNT v2 字库槽时，直接用 10 张 1bpp 点阵图叠加颜色/渐变做 1:1 渲染 */
+  customGlyphUrls?: string[];
   applyBrightness?: boolean;
   animTriggerKey?: number;
 }
@@ -62,6 +64,7 @@ export function ScreenPreview({
   config,
   modeOverride,
   override,
+  customGlyphUrls,
   applyBrightness = false,
   animTriggerKey = 0,
 }: ScreenPreviewProps) {
@@ -109,19 +112,51 @@ export function ScreenPreview({
   // 与固件 52×82 同比例的统一大数字字号（三种模式字号严格一致）
   const digitFontSize = cardEnabled ? '16.5cqw' : '19.8cqw';
 
-  const renderDigit = (charIdx: number, elIndex: number) => (
-    <b
-      key={`${charIdx}-${animTriggerKey}-${t[charIdx]}`}
-      className={`dg${animTriggerKey > 0 ? ' chg' : ''}`}
-      style={{
-        fontSize: digitFontSize,
-        lineHeight: 0.92,
-        backgroundImage: elementGrad(elIndex),
-      }}
-    >
-      {t[charIdx]}
-    </b>
-  );
+  const renderDigit = (charIdx: number, elIndex: number) => {
+    const ch = t[charIdx];
+    const digitNum = Number.parseInt(ch, 10);
+    const glyphUrl =
+      customGlyphUrls && !Number.isNaN(digitNum)
+        ? customGlyphUrls[digitNum]
+        : undefined;
+
+    if (glyphUrl) {
+      return (
+        <span
+          key={`${charIdx}-${animTriggerKey}-${ch}`}
+          style={{
+            display: 'block',
+            width: cardEnabled ? '84%' : '96%',
+            height: cardEnabled ? '84%' : '96%',
+            backgroundImage: elementGrad(elIndex),
+            WebkitMaskImage: `url(${glyphUrl})`,
+            maskImage: `url(${glyphUrl})`,
+            WebkitMaskSize: 'contain',
+            maskSize: 'contain',
+            WebkitMaskRepeat: 'no-repeat',
+            maskRepeat: 'no-repeat',
+            WebkitMaskPosition: 'center',
+            maskPosition: 'center',
+            imageRendering: 'pixelated',
+          }}
+        />
+      );
+    }
+
+    return (
+      <b
+        key={`${charIdx}-${animTriggerKey}-${ch}`}
+        className={`dg${animTriggerKey > 0 ? ' chg' : ''}`}
+        style={{
+          fontSize: digitFontSize,
+          lineHeight: 0.92,
+          backgroundImage: elementGrad(elIndex),
+        }}
+      >
+        {ch}
+      </b>
+    );
+  };
 
   const renderDigitSlot = (charIdx: number, elIndex: number) => {
     if (cardEnabled) {
