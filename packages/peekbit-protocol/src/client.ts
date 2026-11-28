@@ -412,17 +412,17 @@ export class PeekBitClient {
   }
 
   async previewAgentStatus(opts: AgentPreviewOptions = {}): Promise<void> {
-    this.lastAgentEpoch = (this.lastAgentEpoch + 1) & 0xffff || 1;
-    this.lastAgentSeq = 1;
+    this.lastAgentEpoch = 1;
+    this.lastAgentSeq = (this.lastAgentSeq + 1) & 0xffff || 1;
     const payload = buildStatusSetV2Payload({
-      statusCode: 1, // WORKING
-      epoch: this.lastAgentEpoch,
-      stateSeq: this.lastAgentSeq,
+      sourceEpoch: this.lastAgentEpoch,
+      statusInstanceId: this.lastAgentSeq,
+      agentInstanceId: 1,
       elapsedSec: 15,
       leaseMs: opts.leaseMs ?? 15000,
-      mode: 1,
+      stateId: 1, // WORKING
       confidence: 100,
-      flags: 0,
+      faceRepeat: 0,
       actionIds: [0x00000000],
       sourceLabel: opts.sourceLabel ?? 'PeekBit Studio',
       sourceDotRgb565: hexToRgb565(opts.dotHex ?? '#58b4ff'),

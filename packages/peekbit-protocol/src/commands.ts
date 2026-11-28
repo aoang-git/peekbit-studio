@@ -658,18 +658,16 @@ export function buildWritePayload(offset: number, chunk: Uint8Array): Uint8Array
   return buf;
 }
 
-/** 0x60 STATUS_SET v2（22 B 核心头 + 4*count B 动作 ID + TLV 扩展） */
+/** 0x60 STATUS_SET v2（22 B 核心头 + 4*count B 动作 ID + TLV 扩展，对齐 NV3007_CLOCK_USB_UFW1.md） */
 export interface StatusSetV2Options {
-  statusCode: number;
-  sourceHint?: number;
+  sourceEpoch: number;
+  statusInstanceId: number;
+  agentInstanceId: number;
   elapsedSec?: number;
-  epoch: number;
-  stateSeq: number;
-  agentInstance?: number;
   leaseMs: number;
-  mode?: number;
+  stateId: number; // 1 = WORKING
   confidence?: number;
-  flags?: number;
+  faceRepeat?: number; // 0 = LOOP_LAST, 1 = LOOP_ALL
   actionIds: number[];
   sourceLabel?: string;
   sourceDotRgb565?: number;
@@ -731,16 +729,14 @@ export function buildStatusSetV2Payload(opts: StatusSetV2Options): Uint8Array {
   const buf = new Uint8Array(headerAndActionsLen + tlvLen);
   const view = new DataView(buf.buffer);
 
-  view.setUint8(0, opts.statusCode & 0xff);
-  view.setUint8(1, (opts.sourceHint ?? 0) & 0xff);
-  view.setUint16(2, (opts.elapsedSec ?? 0) & 0xffff, true);
-  view.setUint32(4, opts.epoch >>> 0, true);
-  view.setUint32(8, opts.stateSeq >>> 0, true);
-  view.setUint32(12, (opts.agentInstance ?? 0) >>> 0, true);
+  view.setUint32(0, opts.sourceEpoch >>> 0, true);
+  view.setUint32(4, opts.statusInstanceId >>> 0, true);
+  view.setUint32(8, opts.agentInstanceId >>> 0, true);
+  view.setUint32(12, (opts.elapsedSec ?? 0) >>> 0, true);
   view.setUint16(16, opts.leaseMs & 0xffff, true);
-  view.setUint8(18, (opts.mode ?? 1) & 0xff);
+  view.setUint8(18, opts.stateId & 0xff);
   view.setUint8(19, (opts.confidence ?? 100) & 0xff);
-  view.setUint8(20, (opts.flags ?? 0) & 0xff);
+  view.setUint8(20, (opts.faceRepeat ?? 0) & 0xff);
   view.setUint8(21, opts.actionIds.length & 0xff);
 
   opts.actionIds.forEach((id, i) => {

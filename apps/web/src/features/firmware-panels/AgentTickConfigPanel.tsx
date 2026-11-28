@@ -16,9 +16,10 @@ import {
 import {
   BADGE_POS_LABELS,
   CLOCK_ANIMATION_LABELS,
-  CLOCK_ELEMENT_LABELS,
   type AppearanceConfig,
 } from '@/types/workbench';
+
+const DEMO_CLOCK_CHARS = ['1', '2', ':', '3', '4', ':', '5', '6'] as const;
 
 export interface FirmwareConfigPanelProps {
   features: number;
@@ -57,6 +58,17 @@ export function AgentTickConfigPanel({
       ? config.clockColors[selectedElement]
       : config.clockColors[0];
 
+  const resolvePreviewColor = (idx: number): string => {
+    const e = config.clockColors[idx];
+    if (!e || e.mode === 0) {
+      return `linear-gradient(${config.defaultColorHex}, ${config.defaultColorHex})`;
+    }
+    if (e.mode === 1) {
+      return `linear-gradient(${e.topHex}, ${e.topHex})`;
+    }
+    return `linear-gradient(180deg, ${e.topHex}, ${e.bottomHex})`;
+  };
+
   const updateClockElements = (
     patch: Partial<{ mode: ClockColorMode; topHex: string; bottomHex: string }>,
   ) => {
@@ -93,43 +105,85 @@ export function AgentTickConfigPanel({
           <span className="muted">0x3C · 0x51</span>
         </h5>
 
-        <div className="cfg-row">
-          <span className="lb">默认色</span>
-          <input
-            type="color"
-            value={config.defaultColorHex}
-            onChange={(e) =>
-              onChangeConfig((prev) => ({ ...prev, defaultColorHex: e.target.value }))
-            }
-          />
-          <span className="mono muted" style={{ fontSize: 11 }}>
-            {config.defaultColorHex.toUpperCase()}
-          </span>
-        </div>
-
-        <div className="cfg-row">
-          <span className="lb">作用范围</span>
-          <select
-            value={selectedElement}
-            style={{ flex: 1, height: 26 }}
-            onChange={(e) => setSelectedElement(Number(e.target.value))}
+        {/* 可点击演示时钟：直接点选对应位，或点「全部」统一设置 */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+            padding: '5px 6px',
+            borderRadius: 10,
+            background: '#08090c',
+            border: '1px solid var(--line-2)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 2, flex: 1, justifyContent: 'center' }}>
+            {DEMO_CLOCK_CHARS.map((ch, idx) => {
+              const isSelected = selectedElement === -1 || selectedElement === idx;
+              const isSingleSelected = selectedElement === idx;
+              const isColon = ch === ':';
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setSelectedElement(idx)}
+                  title={`点击单独设置第 ${idx + 1} 位（${ch}）颜色`}
+                  style={{
+                    width: isColon ? 14 : 22,
+                    height: 28,
+                    borderRadius: 6,
+                    display: 'grid',
+                    placeItems: 'center',
+                    fontFamily: 'var(--font-clock)',
+                    fontWeight: 800,
+                    fontSize: isColon ? 16 : 18,
+                    lineHeight: 1,
+                    background: isSingleSelected
+                      ? 'rgba(255, 91, 28, 0.22)'
+                      : isSelected
+                        ? 'rgba(255, 255, 255, 0.06)'
+                        : 'transparent',
+                    border: isSingleSelected
+                      ? '1.5px solid var(--accent)'
+                      : isSelected
+                        ? '1px solid rgba(255, 91, 28, 0.45)'
+                        : '1px solid transparent',
+                    transition: '0.12s',
+                  }}
+                >
+                  <span
+                    style={{
+                      backgroundImage: resolvePreviewColor(idx),
+                      WebkitBackgroundClip: 'text',
+                      backgroundClip: 'text',
+                      color: 'transparent',
+                    }}
+                  >
+                    {ch}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            className={`btn xs ${selectedElement === -1 ? 'primary' : 'ghost'}`}
+            style={{ height: 24, padding: '0 7px', fontSize: 10.5 }}
+            onClick={() => setSelectedElement(-1)}
+            title="同时选中全部 8 位统一配色"
           >
-            <option value={-1}>全部 8 元素统一</option>
-            {CLOCK_ELEMENT_LABELS.map((lb, idx) => (
-              <option key={lb} value={idx}>
-                {lb}
-              </option>
-            ))}
-          </select>
+            全部
+          </button>
         </div>
 
+        {/* 选色盘：选色即自动切换为纯色/渐变，无需先切模式 */}
         <div className="cfg-row">
-          <div className="seg full">
+          <div className="seg">
             {(
               [
-                [0, '继承默认'],
+                [0, '默认'],
                 [1, '纯色'],
-                [2, '上下渐变'],
+                [2, '渐变'],
               ] as Array<[ClockColorMode, string]>
             ).map(([m, label]) => (
               <button
@@ -141,34 +195,32 @@ export function AgentTickConfigPanel({
               </button>
             ))}
           </div>
-        </div>
-
-        {activeEl.mode !== 0 && (
-          <div className="cfg-row">
-            <span className="lb">{activeEl.mode === 1 ? '颜色' : '上 / 下'}</span>
+          <input
+            type="color"
+            title={activeEl.mode === 2 ? '顶部颜色' : '主颜色（选色自动应用到当前选中位）'}
+            value={activeEl.mode === 0 ? config.defaultColorHex : activeEl.topHex}
+            onChange={(e) => {
+              const hex = e.target.value;
+              if (activeEl.mode === 0) {
+                updateClockElements({ mode: 1, topHex: hex, bottomHex: hex });
+              } else if (activeEl.mode === 1) {
+                updateClockElements({ topHex: hex, bottomHex: hex });
+              } else {
+                updateClockElements({ topHex: hex });
+              }
+            }}
+          />
+          {activeEl.mode === 2 && (
             <input
               type="color"
-              value={activeEl.topHex}
-              onChange={(e) => updateClockElements({ topHex: e.target.value })}
-            />
-            {activeEl.mode === 2 && (
-              <input
-                type="color"
-                value={activeEl.bottomHex}
-                onChange={(e) => updateClockElements({ bottomHex: e.target.value })}
-              />
-            )}
-            <div
-              className="grad-strip"
-              style={{
-                background:
-                  activeEl.mode === 1
-                    ? activeEl.topHex
-                    : `linear-gradient(90deg, ${activeEl.topHex}, ${activeEl.bottomHex})`,
+              title="底部渐变色"
+              value={activeEl.bottomHex}
+              onChange={(e) => {
+                updateClockElements({ mode: 2, bottomHex: e.target.value });
               }}
             />
-          </div>
-        )}
+          )}
+        </div>
 
         {hasCard && (
           <div className="cfg-row">

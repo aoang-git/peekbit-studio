@@ -213,9 +213,9 @@ export function formatStatusError(status: number, data?: Uint8Array): string {
     case UFW1_STATUS.OK:
       return '成功';
     case UFW1_STATUS.INVALID_PARAM_OR_SEQ: {
-      if (data && data.length >= 3 && data[0] === 1) {
+      if (data && data.length >= 4 && data[0] === 1 && data[1] === 1) {
         const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-        const detail = view.getUint16(1, true);
+        const detail = view.getUint16(2, true);
         return `参数或业务校验失败（detail=${detail}）`;
       }
       return '参数或帧序号错误';

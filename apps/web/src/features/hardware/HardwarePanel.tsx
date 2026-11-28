@@ -155,9 +155,9 @@ export function HardwarePanel({
                 const isCurrent = idx === 0 && isConnected && !isBootloader;
                 return (
                   <div key={fw.id} className={`fw-row${isCurrent ? ' current' : ''}`}>
-                    <span className="n">
-                      {fw.name}
-                      {isCurrent && <span className="fw-cur">当前使用</span>}
+                    <span className="n" title={fw.name}>
+                      <span>{fw.name}</span>
+                      {isCurrent && <span className="fw-cur">当前</span>}
                     </span>
                     <span className="v">{fw.version}</span>
                     <button
