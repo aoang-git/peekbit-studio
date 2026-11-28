@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Box, Moon, Search, Sun } from 'lucide-react';
-import { BoardRegistry, type BoardManifest } from '@peekbit/protocol';
+import {
+  BoardRegistry,
+  type BoardManifest,
+} from '@peekbit/protocol';
 import { CommunityPanel } from '@/features/community/CommunityPanel';
 import { ResourceConsole } from '@/features/console/ResourceConsole';
 import { HardwarePanel } from '@/features/hardware/HardwarePanel';
 import {
   DownloadsModal,
   FontTunerModal,
+  ShareModal,
   SlotEditorModal,
 } from '@/features/modals/WorkbenchModals';
 import { mockCloudProvider } from '@/services/cloud/mockProvider';
@@ -16,9 +20,12 @@ import type {
 } from '@/services/cloud/types';
 import { useDeviceSession } from '@/services/device/useDeviceSession';
 import {
+  buildPbThemeV1,
+  downloadPbThemeV1,
+  parsePbThemeV1,
+} from '@/services/theme/pbtheme';
+import {
   buildDefaultAppearance,
-  parseTimeToMinutes,
-  type AnimKind,
   type AppearanceConfig,
   type FontSlotItem,
   type MediaSlotItem,
@@ -46,14 +53,6 @@ const INITIAL_FONT_SLOTS: FontSlotItem[] = [
   { builtin: false, name: '', ff: '' },
 ];
 
-const ANIM_TO_ID: Record<AnimKind, number> = {
-  none: 0,
-  flip: 1,
-  slide: 2,
-  fade: 3,
-  dissolve: 4,
-};
-
 function formatNowHhmmss(): string {
   const d = new Date();
   return (
@@ -79,6 +78,7 @@ export function App() {
   const [syncing, setSyncing] = useState(false);
 
   const [downloadsOpen, setDownloadsOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [editingSlotIdx, setEditingSlotIdx] = useState<number | null>(null);
   const [editingFontIdx, setEditingFontIdx] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -119,6 +119,7 @@ export function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setDownloadsOpen(false);
+        setShareOpen(false);
         setEditingSlotIdx(null);
         setEditingFontIdx(null);
       }
@@ -142,12 +143,108 @@ export function App() {
     localStorage.setItem('peekbit-theme', next);
   };
 
+  const hydrateFromDevice = async () => {
+    const readback = await device.readDeviceConfig();
+    if (!readback) return;
+    const {
+      deviceSettings,
+      clockColorProfile,
+      clockStyle,
+      tagColorProfile,
+      brightness,
+      faceExt,
+    } = readback;
+    if (
+      !deviceSettings &&
+      !clockColorProfile &&
+      !clockStyle &&
+      !tagColorProfile &&
+      !brightness &&
+      !faceExt
+    ) {
+      return;
+    }
+
+    if (deviceSettings) {
+      setActiveFontSlot(Math.min(3, Math.max(0, deviceSettings.skin)));
+    }
+
+    setConfig((prev) => ({
+      ...prev,
+      skin: deviceSettings ? deviceSettings.skin : prev.skin,
+      animation: deviceSettings ? deviceSettings.animation : prev.animation,
+      savedOrientation: deviceSettings
+        ? (deviceSettings.savedOrientation ? 1 : 0)
+        : prev.savedOrientation,
+      minuteFaceEnabled: deviceSettings
+        ? deviceSettings.minuteFaceEnabled
+        : prev.minuteFaceEnabled,
+      minuteTriggerSecond: deviceSettings
+        ? deviceSettings.minuteTriggerSecond
+        : prev.minuteTriggerSecond,
+      durationSeconds: deviceSettings
+        ? deviceSettings.durationSeconds
+        : prev.durationSeconds,
+      defaultColorHex: clockColorProfile
+        ? clockColorProfile.defaultHex
+        : deviceSettings
+          ? deviceSettings.colorHex
+          : prev.defaultColorHex,
+      clockColors: clockColorProfile
+        ? clockColorProfile.entries.map((e) => ({
+            mode: e.mode,
+            topHex: e.topHex,
+            bottomHex: e.bottomHex,
+          }))
+        : prev.clockColors,
+      cardEnabled: clockStyle ? clockStyle.cardEnabled : prev.cardEnabled,
+      cardBgHex: clockStyle ? clockStyle.cardBgHex : prev.cardBgHex,
+      tagColors: tagColorProfile
+        ? prev.tagColors.map((t, i) => ({
+            ...t,
+            mode: tagColorProfile.entries[i].mode,
+            bgHex: tagColorProfile.entries[i].bgHex,
+            fgHex: tagColorProfile.entries[i].fgHex,
+          }))
+        : prev.tagColors,
+      defaultBrightness: brightness
+        ? brightness.defaultBrightness
+        : prev.defaultBrightness,
+      nightBrightness: brightness
+        ? brightness.nightBrightness
+        : prev.nightBrightness,
+      nightStartHour: brightness
+        ? brightness.nightStartHour
+        : prev.nightStartHour,
+      nightEndHour: brightness ? brightness.nightEndHour : prev.nightEndHour,
+      faceFgHex: faceExt ? faceExt.faceFgHex : prev.faceFgHex,
+      faceEyeHex: faceExt ? faceExt.faceEyeHex : prev.faceEyeHex,
+      faceBadgeHex: faceExt ? faceExt.faceBadgeHex : prev.faceBadgeHex,
+      badgeVisible: faceExt ? faceExt.badgeVisible : prev.badgeVisible,
+      badgePos: faceExt
+        ? (Math.min(3, Math.max(0, faceExt.badgePos)) as 0 | 1 | 2 | 3)
+        : prev.badgePos,
+      startupBeep: faceExt ? faceExt.startupBeep : prev.startupBeep,
+    }));
+    showToast('已从设备回读全部持久化配置（0x37 / 0x3B / 0x50 / 0x52 / 0x54 / 0x58）');
+  };
+
   const handleSelectBoard = async (board: BoardManifest) => {
     setSelectedBoard(board);
     const hs = await device.connect();
     if (hs?.detectedBoard && hs.detectedBoard.boardId !== board.boardId) {
       showToast(`检测到已连接设备为 ${hs.detectedBoard.displayName}，已自动切换`);
       setSelectedBoard(hs.detectedBoard);
+    }
+    if (hs && !hs.isBootloader) {
+      await hydrateFromDevice();
+    }
+  };
+
+  const handleReconnectSerial = async () => {
+    const hs = await device.connect();
+    if (hs && !hs.isBootloader) {
+      await hydrateFromDevice();
     }
   };
 
@@ -172,21 +269,138 @@ export function App() {
     setSyncing(true);
     try {
       await device.syncAppearance({
-        cardEnabled: config.tile,
-        cardBgHex: config.tb,
-        animId: ANIM_TO_ID[config.anim],
-        animDurationMs: config.dur,
-        dayBrightness: config.bri,
-        nightEnabled: config.nightAuto,
-        nightBrightness: config.nbri,
-        nightStartMinutes: parseTimeToMinutes(config.nightStart),
-        nightEndMinutes: parseTimeToMinutes(config.nightEnd),
+        skin: activeFontSlot,
+        homeTags: config.homeTags,
+        minuteFaceEnabled: config.minuteFaceEnabled,
+        minuteTriggerSecond: config.minuteTriggerSecond,
+        defaultColorHex: config.defaultColorHex,
+        animation: config.animation,
+        savedOrientation: config.savedOrientation,
+        durationSeconds: config.durationSeconds,
+        clockColors: config.clockColors,
+        cardEnabled: config.cardEnabled,
+        cardBgHex: config.cardBgHex,
+        tagColors: config.tagColors.map((t) => ({
+          mode: t.mode,
+          bgHex: t.bgHex,
+          fgHex: t.fgHex,
+        })),
+        defaultBrightness: config.defaultBrightness,
+        nightBrightness: config.nightBrightness,
+        nightStartHour: config.nightStartHour,
+        nightEndHour: config.nightEndHour,
+        faceFgHex: config.faceFgHex,
+        faceEyeHex: config.faceEyeHex,
+        faceBadgeHex: config.faceBadgeHex,
+        badgeVisible: config.badgeVisible,
+        badgePos: config.badgePos,
+        startupBeep: config.startupBeep,
       });
-      showToast('配置与时间已同步写入设备！');
+      showToast('全部配置与时间已一键写入设备！');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '同步设备失败');
+      showToast(err instanceof Error ? err.message : '写入设备失败');
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleSaveConfig = (title?: string, description?: string) => {
+    const board = selectedBoard ?? BoardRegistry.requireById('bar-279');
+    const pkg = buildPbThemeV1({
+      title: title ?? `PeekBit_${board.boardId}_配置`,
+      description,
+      board,
+      firmwareId: device.state.handshake?.detectedFirmwareId,
+      config,
+      fontSlots,
+      mediaSlots,
+    });
+    downloadPbThemeV1(pkg);
+    showToast(`已导出本地配置包：${pkg.title}.pbtheme`);
+  };
+
+  const handleImportConfig = async (file: File) => {
+    try {
+      const text = await file.text();
+      const loaded = parsePbThemeV1(text);
+      setConfig(loaded.config);
+      setActiveFontSlot(loaded.config.skin);
+      if (loaded.fontSlots) setFontSlots(loaded.fontSlots);
+      if (loaded.mediaSlots) setMediaSlots(loaded.mediaSlots);
+      showToast(`已载入本地配置「${loaded.pkg.title}」到本机配置区，可微调后一键写入`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '导入 .pbtheme 失败');
+    }
+  };
+
+  const handleLoadCommunityItem = (item: CommunityPlaceholderItem) => {
+    if (!selectedBoard) {
+      const fallbackId = item.hw === 'mini-169' ? 'mini-169' : 'bar-279';
+      setSelectedBoard(BoardRegistry.requireById(fallbackId));
+    }
+
+    if (item.type === 'font' && item.fontFamily) {
+      const fontName = item.fontFamily.replace(/'/g, '');
+      setFontSlots((prev) =>
+        prev.map((s, idx) =>
+          idx === 2 ? { builtin: false, name: fontName, ff: item.fontFamily! } : s,
+        ),
+      );
+      setActiveFontSlot(2);
+      setConfig((prev) => ({ ...prev, skin: 2, fontA: item.fontFamily! }));
+      showToast(`已将字体「${item.title}」载入自定义槽 1，可随时微调后写入`);
+      return;
+    }
+
+    if (item.type === 'gif' && item.sprites) {
+      setMediaSlots((prev) => {
+        const additions: MediaSlotItem[] = item.sprites!.map((sp) => ({
+          kind: 'spr',
+          sprite: sp,
+          gif: true,
+        }));
+        return [...prev, ...additions].slice(0, 32);
+      });
+      showToast(`已将「${item.title}」中的 ${item.sprites.length} 个素材追加到本机媒体槽`);
+      return;
+    }
+
+    if (item.cfg) {
+      setConfig((prev) => ({
+        ...prev,
+        previewScreen: item.cfg?.mode ?? prev.previewScreen,
+        cardEnabled: item.cfg?.cardEnabled ?? prev.cardEnabled,
+        cardBgHex: item.cfg?.tb ?? prev.cardBgHex,
+      }));
+      showToast(`已将样式「${item.title}」载入本机配置区，不影响你的图片/字体槽`);
+    }
+  };
+
+  const handlePreviewAgentOnDevice = async () => {
+    try {
+      await device.previewAgentStatus(config.agentStyle);
+      showToast('已通过 0x60 TLV 向实机推送 15 秒 Agent 状态预览');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '推送 Agent 预览失败');
+    }
+  };
+
+  const handleClearAgentOnDevice = async () => {
+    try {
+      await device.clearAgentStatus();
+      showToast('已退出实机 Agent 预览，恢复时钟界面');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '操作失败');
+    }
+  };
+
+  const handleFactoryReset = async () => {
+    try {
+      await device.factoryReset();
+      setConfig(buildDefaultAppearance());
+      showToast('设备已恢复出厂默认设置（已保留自定义字库与媒体槽）');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '恢复默认失败');
     }
   };
 
@@ -271,7 +485,7 @@ export function App() {
           session={device.state}
           onSelectBoard={(b) => void handleSelectBoard(b)}
           onBack={handleBack}
-          onReconnectSerial={() => void device.connect()}
+          onReconnectSerial={() => void handleReconnectSerial()}
           onConfirmBootPort={() => void device.confirmBootloaderPort()}
           onFlashLocalUfs2={(f) => void handleFlashLocalUfs2(f)}
           onFirmwarePlaceholderClick={(fw) =>
@@ -283,9 +497,7 @@ export function App() {
           items={communityItems}
           selectedBoard={selectedBoard}
           searchQuery={searchQuery}
-          onPlaceholderAction={(title) =>
-            showToast(`「${title}」为社区占位展示项，后续接入云端后开放下载与应用`)
-          }
+          onLoadItemToWorkspace={handleLoadCommunityItem}
         />
       </main>
 
@@ -293,6 +505,8 @@ export function App() {
       {selectedBoard && (
         <ResourceConsole
           board={selectedBoard}
+          firmwareId={device.state.handshake?.detectedFirmwareId}
+          features={device.state.handshake?.caps?.features}
           timeText={timeText}
           config={config}
           fontSlots={fontSlots}
@@ -305,6 +519,12 @@ export function App() {
           onOpenSlotEditor={(idx) => setEditingSlotIdx(idx)}
           onPreviewBrightness={(pct) => void device.previewBrightness(pct)}
           onSyncToDevice={() => void handleSyncToDevice()}
+          onSaveConfig={() => handleSaveConfig()}
+          onImportConfig={(f) => void handleImportConfig(f)}
+          onOpenShare={() => setShareOpen(true)}
+          onPreviewAgentOnDevice={() => void handlePreviewAgentOnDevice()}
+          onClearAgentOnDevice={() => void handleClearAgentOnDevice()}
+          onFactoryReset={() => void handleFactoryReset()}
         />
       )}
 
@@ -314,6 +534,22 @@ export function App() {
         onClose={() => setDownloadsOpen(false)}
         onPlaceholderClick={showToast}
       />
+
+      {selectedBoard && (
+        <ShareModal
+          open={shareOpen}
+          board={selectedBoard}
+          config={config}
+          fontSlots={fontSlots}
+          mediaSlots={mediaSlots}
+          timeText={timeText}
+          onClose={() => setShareOpen(false)}
+          onDownloadLocal={(t, d) => handleSaveConfig(t, d)}
+          onPublishPlaceholder={(t) =>
+            showToast(`「${t}」社区发布接口待后端接入，已支持保存为本地 .pbtheme 包`)
+          }
+        />
+      )}
 
       {selectedBoard && editingSlotIdx !== null && (
         <SlotEditorModal

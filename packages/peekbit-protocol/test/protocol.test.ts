@@ -224,4 +224,142 @@ describe('BoardRegistry 与 UFS2 分片规则', () => {
     raw[0] = 0; // Bootloader
     expect(raw[0]).toBe(0);
   });
+
+  it('全量真实配置命令（0x37/0x38, 0x3B/0x3C, 0x50/0x51, 0x52/0x53, 0x54/0x55/0x56, 0x58/0x59, 0x61）字节结构应与固件完全一致', async () => {
+    const {
+      FIRMWARE_ID_AGENT_TICK,
+      FirmwareRegistry,
+      buildSetBrightnessPayload,
+      buildSetBrightnessPreviewPayload,
+      buildSetClockAnimPayload,
+      buildSetClockColorProfilePayload,
+      buildSetDeviceSettingsPayload,
+      buildSetFaceExtPayload,
+      buildSetTagColorProfilePayload,
+      buildStatusClearPayload,
+      parseGetBrightnessResponse,
+      parseGetClockColorProfileResponse,
+      parseGetClockStyleResponse,
+      parseGetDeviceSettingsResponse,
+      parseGetFaceExtResponse,
+      parseGetTagColorProfileResponse,
+    } = await import('../src/index');
+
+    expect(FirmwareRegistry.getById(FIRMWARE_ID_AGENT_TICK)?.boardId).toBe('bar-279');
+
+    // 0x36 SET_CLOCK_ANIM: 1 B
+    expect(buildSetClockAnimPayload(4)).toEqual(new Uint8Array([4]));
+
+    // 0x38 SET_DEVICE_SETTINGS: 13 B (schema 4) & 0x37 GET_DEVICE_SETTINGS: 15 B
+    const dsReq = buildSetDeviceSettingsPayload({
+      minuteFaceEnabled: true,
+      minuteTriggerSecond: 10,
+      colorRgb565: 0xffff,
+      skin: 0,
+      animation: 4,
+      savedOrientation: 1,
+      durationSeconds: 15,
+      fontCrc: 0,
+    });
+    expect(dsReq.length).toBe(13);
+    expect(dsReq[0]).toBe(4);
+    const dsResp = new Uint8Array(15);
+    dsResp[0] = 3;
+    dsResp[2] = 1;
+    dsResp[3] = 10;
+    dsResp[4] = 0xff;
+    dsResp[5] = 0xff;
+    dsResp[6] = 0;
+    dsResp[7] = 4;
+    dsResp[8] = 1;
+    dsResp[9] = 0;
+    dsResp[10] = 15;
+    const dsParsed = parseGetDeviceSettingsResponse(dsResp);
+    expect(dsParsed.minuteFaceEnabled).toBe(true);
+    expect(dsParsed.minuteTriggerSecond).toBe(10);
+    expect(dsParsed.animation).toBe(4);
+    expect(dsParsed.savedOrientation).toBe(1);
+    expect(dsParsed.durationSeconds).toBe(15);
+
+    // 0x3C SET_CLOCK_COLOR_PROFILE: 43 B & 0x3B GET: 48 B
+    const ccReq = buildSetClockColorProfilePayload(
+      0xffff,
+      Array.from({ length: 8 }, (_, i) => ({
+        mode: i === 0 ? 2 : 0,
+        topRgb565: i === 0 ? 0xf800 : 0,
+        bottomRgb565: i === 0 ? 0x001f : 0,
+      })),
+    );
+    expect(ccReq.length).toBe(43);
+    const ccResp = new Uint8Array(48);
+    ccResp[0] = 1;
+    ccResp.set(ccReq.subarray(1), 2);
+    const ccParsed = parseGetClockColorProfileResponse(ccResp);
+    expect(ccParsed.entries.length).toBe(8);
+    expect(ccParsed.entries[0].mode).toBe(2);
+
+    // 0x50 GET_CLOCK_STYLE: 9 B
+    const styleResp = new Uint8Array(9);
+    styleResp[0] = 1;
+    styleResp[2] = 1;
+    styleResp[3] = 0xff;
+    styleResp[4] = 0xff;
+    const style = parseGetClockStyleResponse(styleResp);
+    expect(style.cardEnabled).toBe(true);
+    expect(style.cardBgRgb565).toBe(0xffff);
+
+    // 0x53 SET_TAG_COLOR_PROFILE: 41 B & 0x52 GET: 46 B
+    const tagReq = buildSetTagColorProfilePayload(
+      Array.from({ length: 8 }, () => ({ mode: 0 as const, bgRgb565: 0, fgRgb565: 0 })),
+    );
+    expect(tagReq.length).toBe(41);
+    const tagResp = new Uint8Array(46);
+    tagResp[0] = 1;
+    tagResp.set(tagReq.subarray(1), 2);
+    const tagParsed = parseGetTagColorProfileResponse(tagResp);
+    expect(tagParsed.entries.length).toBe(8);
+    expect(tagParsed.entries[0].bgHex).toBe('#e73831');
+
+    // 0x55 SET_BRIGHTNESS: 5 B & 0x54 GET: 12 B & 0x56 PREVIEW: 2 B
+    const briReq = buildSetBrightnessPayload({
+      defaultBrightness: 85,
+      nightBrightness: 15,
+      nightStartHour: 22,
+      nightEndHour: 7,
+    });
+    expect(briReq).toEqual(new Uint8Array([1, 85, 15, 22, 7]));
+    expect(buildSetBrightnessPreviewPayload(60, true)).toEqual(new Uint8Array([1, 60]));
+    expect(buildSetBrightnessPreviewPayload(60, false)).toEqual(new Uint8Array([0, 0]));
+    const briResp = new Uint8Array(12);
+    briResp[0] = 1;
+    briResp[2] = 85;
+    briResp[3] = 15;
+    briResp[4] = 22;
+    briResp[5] = 7;
+    const briParsed = parseGetBrightnessResponse(briResp);
+    expect(briParsed.defaultBrightness).toBe(85);
+    expect(briParsed.nightStartHour).toBe(22);
+    expect(briParsed.nightEndHour).toBe(7);
+
+    // 0x59 SET_FACE_EXT: 10 B & 0x58 GET: 15 B
+    const faceReq = buildSetFaceExtPayload({
+      faceFgRgb565: 0xffff,
+      faceEyeRgb565: 0x0000,
+      faceBadgeRgb565: 0xf800,
+      badgeVisible: true,
+      badgePos: 2,
+      startupBeep: true,
+    });
+    expect(faceReq.length).toBe(10);
+    const faceResp = new Uint8Array(15);
+    faceResp[0] = 1;
+    faceResp.set(faceReq.subarray(1), 2);
+    const faceParsed = parseGetFaceExtResponse(faceResp);
+    expect(faceParsed.badgeVisible).toBe(true);
+    expect(faceParsed.badgePos).toBe(2);
+    expect(faceParsed.startupBeep).toBe(true);
+
+    // 0x61 STATUS_CLEAR: 12 B
+    expect(buildStatusClearPayload(2, 5, 0).length).toBe(12);
+  });
 });

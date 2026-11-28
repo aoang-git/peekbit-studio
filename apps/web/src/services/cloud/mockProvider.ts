@@ -1,38 +1,12 @@
+import { FirmwareRegistry } from '@peekbit/protocol';
 import type {
   CommunityPlaceholderItem,
   FirmwareCatalogItem,
   ICloudProvider,
 } from './types';
 
-const FIRMWARE_CATALOG: FirmwareCatalogItem[] = [
-  {
-    id: 'bar-frames-v240',
-    boardId: 'bar-279',
-    appId: 'clock-agent-frames',
-    name: 'Agent 时钟固件（逐帧素材版）',
-    version: 'v2.4.0',
-    summary: '支持 32 槽自定义 GIF / 双槽字库 / Agent Group v2',
-  },
-  {
-    id: 'bar-proc-v210',
-    boardId: 'bar-279',
-    appId: 'clock-agent-proc',
-    name: 'Agent 时钟固件（实时演算版）',
-    version: 'v2.1.0',
-    summary: '轻量化程序化表情，预留更多扩展空间',
-  },
-  {
-    id: 'bar-hwmon-v182',
-    boardId: 'bar-279',
-    appId: 'hw-monitor',
-    name: '硬件监视器固件（规划预览）',
-    version: 'v1.8.2',
-    summary: '配合 peekbit-daemon 实时显示 CPU / GPU / 内存指标',
-  },
-];
-
 /**
- * 社区占位数据（仅用于第一阶段整体框架视觉展示，不作为后续后端实现标准）
+ * 社区占位数据（仅用于整体框架视觉展示，不作为后续后端实现标准）
  */
 const COMMUNITY_PLACEHOLDERS: CommunityPlaceholderItem[] = [
   {
@@ -49,7 +23,7 @@ const COMMUNITY_PLACEHOLDERS: CommunityPlaceholderItem[] = [
     hot: true,
     desc: '还原实物出厂风格：圆脸头像 + 白色翻页数字块，标签配色与 PLA 橙色外壳呼应。',
     includes: ['配置', '字体 A', '头像 ×1'],
-    cfg: { lay: 'tiles', av: 'face', time: '014829' },
+    cfg: { mode: 'face', av: 'face', cardEnabled: true, tb: '#ffffff', time: '014829' },
   },
   {
     id: 2,
@@ -58,26 +32,26 @@ const COMMUNITY_PLACEHOLDERS: CommunityPlaceholderItem[] = [
     user: 'koala_dev',
     hue: 200,
     hw: 'bar-279',
-    fwHint: '需 Agent 版固件',
+    fwHint: 'Agent Group v2',
     likes: 1640,
     downloads: 6210,
-    desc: '配合本地后台显示「工作中」与任务计时，空闲时自动切回翻页时钟。',
+    desc: '配合本地后台显示「工作中」与任务计时，空闲时自动切回时钟。',
     includes: ['配置', '字体 A/B', '头像 ×3'],
-    cfg: { lay: 'agent', av: 'face', time: '010715' },
+    cfg: { mode: 'agent', av: 'face', time: '010715' },
   },
   {
     id: 3,
     type: 'theme',
-    title: '大字秒表 HH:MM:SS',
+    title: '大字主时钟 HH:MM:SS',
     user: 'Mono',
     hue: 280,
     hw: 'bar-279',
     fwHint: '全部固件通用',
     likes: 980,
     downloads: 4033,
-    desc: '去掉头像与数字底块，纯白大字铺满屏幕，远距离也能看清。',
+    desc: '纯白大字铺满屏幕，远距离也能看清秒数。',
     includes: ['配置', '字体 A'],
-    cfg: { lay: 'big', time: '030328' },
+    cfg: { mode: 'home', cardEnabled: false, time: '030328' },
   },
   {
     id: 4,
@@ -104,46 +78,32 @@ const COMMUNITY_PLACEHOLDERS: CommunityPlaceholderItem[] = [
     fwHint: '双硬件通用',
     likes: 860,
     downloads: 3890,
-    desc: '方正切角的科技感数字，0-9 与冒号共 11 字形。',
+    desc: '方正切角的科技感数字，0-9 共 10 字形。',
     includes: ['字体 SFNT'],
     fontFamily: "'Chakra Petch'",
   },
   {
     id: 6,
     type: 'theme',
-    title: '方屏 · 手表风双行',
-    user: 'Yuki',
-    hue: 330,
-    hw: 'mini-169',
-    fwHint: '全部固件通用',
-    likes: 742,
-    downloads: 2510,
-    desc: '方屏专属：上下两行翻页块，顶部头像与日期，像一块桌面手表。',
-    includes: ['配置', '头像 ×1'],
-    cfg: { lay: 'tiles', av: 'face', time: '0148' },
-  },
-  {
-    id: 7,
-    type: 'theme',
-    title: '赛博霓虹 · 渐变六位',
+    title: '赛博霓虹 · 上下渐变',
     user: 'neon_fox',
     hue: 290,
     hw: 'bar-279',
-    fwHint: '固件 ≥ v2.4',
+    fwHint: 'AgentTick v2.4+',
     likes: 1530,
     downloads: 4870,
-    desc: '黑色底块 + 青紫渐变数字，秒位使用橙黄渐变字体 B。',
-    includes: ['配置', '字体 A/B'],
+    desc: '青紫上下渐变大数字 + 深色底块。',
+    includes: ['配置', '字体 A'],
     cfg: {
-      lay: 'tiles6',
+      mode: 'home',
+      cardEnabled: true,
       tb: '#15171d',
       fa: 'linear-gradient(180deg,#5ef3ff,#8b6cff)',
-      fb: 'linear-gradient(180deg,#ffd23f,#ff5b1c)',
       time: '235917',
     },
   },
   {
-    id: 8,
+    id: 7,
     type: 'font',
     title: 'Silkscreen 像素字',
     user: '8bit_lab',
@@ -160,8 +120,15 @@ const COMMUNITY_PLACEHOLDERS: CommunityPlaceholderItem[] = [
 ];
 
 export const mockCloudProvider: ICloudProvider = {
-  async listFirmwares(boardId: string) {
-    return FIRMWARE_CATALOG.filter((fw) => fw.boardId === boardId);
+  async listFirmwares(boardId: string): Promise<FirmwareCatalogItem[]> {
+    return FirmwareRegistry.getByBoardId(boardId).map((f) => ({
+      id: f.firmwareId,
+      boardId: f.boardId,
+      appId: f.appId,
+      name: f.displayName,
+      version: f.version,
+      summary: f.summary,
+    }));
   },
   async listCommunityItems() {
     return COMMUNITY_PLACEHOLDERS;

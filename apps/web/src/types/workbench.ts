@@ -1,46 +1,83 @@
-export type ClockLayout = 'tiles' | 'tiles6' | 'big' | 'agent';
-export type AvatarKind = 'face' | 'ghost' | 'cat' | 'slot';
-export type AnimKind = 'flip' | 'slide' | 'fade' | 'dissolve' | 'none';
+import { BUILTIN_TAGS_FACTORY, type ClockColorMode } from '@peekbit/protocol';
+
+export type PreviewScreenMode = 'home' | 'face' | 'agent';
 export type SpriteName = 'ghost' | 'heart' | 'invader' | 'mushroom' | 'cat' | 'star' | 'coffee';
 
-export interface FontColorConfig {
-  mode: 'solid' | 'grad';
-  c1: string;
-  c2: string;
-  ang: number;
+export interface ClockElementColor {
+  mode: ClockColorMode; // 0=继承默认, 1=纯色, 2=上下渐变
+  topHex: string;
+  bottomHex: string;
 }
 
-export interface PillItemConfig {
-  key: 'date' | 'week' | 'lunar' | 'abc';
+export interface BuiltinTagItem {
+  id: number;
+  key: string;
   name: string;
-  text: string;
-  c: string;
-  tc: string;
-  on: boolean;
+  sample: string;
+  local: boolean;
+  mode: 0 | 1; // 0=出厂默认, 1=自定义
+  bgHex: string;
+  fgHex: string;
 }
 
+export interface AgentStatusVisual {
+  statusTitle: string;
+  sourceLabel: string;
+  dotHex: string;
+  chipBgHex: string;
+  chipFgHex: string;
+  barHex: string;
+  textTopHex: string;
+  textBottomHex: string;
+}
+
+/**
+ * 与 AgentTick_NV3007_279_428x142_USB 真实可修改配置表 1:1 对齐的完整状态模型
+ */
 export interface AppearanceConfig {
-  fa: FontColorConfig;
-  fb: FontColorConfig;
+  // 预览视图切换（1:1 仿真三界面）
+  previewScreen: PreviewScreenMode;
+
+  // 0x37 / 0x38 基础设备设置
+  skin: number; // 0=内置1(Quantico/Chakra), 1=内置2(Clean/Rajdhani), 2=自定义槽0, 3=自定义槽1
+  animation: number; // 0=静态, 1=滚动, 2=擦除, 3=淡入淡出, 4=翻页
+  savedOrientation: 0 | 1; // 0=正向, 1=旋转180°
+  minuteFaceEnabled: boolean;
+  minuteTriggerSecond: number; // 0..59
+  durationSeconds: number; // 1..60（60=常驻表情）
+
+  // 0x3B / 0x3C 时钟颜色配置（默认色 + 8 元素：时十, 时个, 冒号1, 分十, 分个, 冒号2, 秒十, 秒个）
+  defaultColorHex: string;
+  clockColors: ClockElementColor[];
+
+  // 0x50 / 0x51 反显卡片模式
+  cardEnabled: boolean;
+  cardBgHex: string;
+
+  // 0x32 主页启用标签（1..8 中最多选 5 个）+ 0x52 / 0x53 底部 8 标签配色
+  homeTags: number[];
+  tagColors: BuiltinTagItem[];
+
+  // 0x54 / 0x55 / 0x56 PWM 亮度与夜间整点降亮
+  defaultBrightness: number; // 1..100
+  nightBrightness: number; // 0..100
+  nightStartHour: number; // 0..23
+  nightEndHour: number; // 0..23（起止相同=关闭夜间降亮）
+  nightPreview: boolean;
+
+  // 0x58 / 0x59 Domain 1 表情外观与开机提示音
+  faceFgHex: string;
+  faceEyeHex: string;
+  faceBadgeHex: string;
+  badgeVisible: boolean;
+  badgePos: 0 | 1 | 2 | 3; // 0=右上, 1=右下, 2=左上, 3=左下
+  startupBeep: boolean;
+
+  // 0x60 STATUS_SET v2 TLV 运行期 Agent 状态页样式（不写片上 Flash）
+  agentStyle: AgentStatusVisual;
+
+  // 本地预览字体族（对应 4 个字体槽显示）
   fontA: string;
-  fontB: string;
-  tb: string;
-  tile: boolean;
-  lay: ClockLayout;
-  av: AvatarKind;
-  face: string;
-  eye: string;
-  inv: boolean;
-  blink: boolean;
-  anim: AnimKind;
-  dur: number;
-  bri: number;
-  nbri: number;
-  nightStart: string;
-  nightEnd: string;
-  nightAuto: boolean;
-  night: boolean;
-  pills: Record<'date' | 'week' | 'lunar' | 'abc', PillItemConfig>;
 }
 
 export interface FontSlotItem {
@@ -89,68 +126,68 @@ export function getLunarText(d: Date = new Date()): string {
 }
 
 export function buildDefaultAppearance(now: Date = new Date()): AppearanceConfig {
-  return {
-    fa: { mode: 'solid', c1: '#111111', c2: '#ff5b1c', ang: 180 },
-    fb: { mode: 'grad', c1: '#ff7a3f', c2: '#ffd23f', ang: 180 },
-    fontA: "'Chakra Petch'",
-    fontB: "'Rajdhani'",
-    tb: '#f3f3f1',
-    tile: true,
-    lay: 'tiles',
-    av: 'face',
-    face: '#e7e7e8',
-    eye: '#121212',
-    inv: false,
-    blink: true,
-    anim: 'flip',
-    dur: 450,
-    bri: 85,
-    nbri: 12,
-    nightStart: '22:30',
-    nightEnd: '07:00',
-    nightAuto: true,
-    night: false,
-    pills: {
-      date: {
-        key: 'date',
-        name: '日期',
-        text: `${now.getMonth() + 1}/${now.getDate()}`,
-        c: '#e8582b',
-        tc: '#ffffff',
-        on: true,
-      },
-      week: {
-        key: 'week',
-        name: '星期',
-        text: '周' + '日一二三四五六'[now.getDay()],
-        c: '#3a9a55',
-        tc: '#ffffff',
-        on: true,
-      },
-      lunar: {
-        key: 'lunar',
-        name: '农历',
-        text: getLunarText(now),
-        c: '#3b8fe6',
-        tc: '#ffffff',
-        on: true,
-      },
-      abc: {
-        key: 'abc',
-        name: '自定义',
-        text: 'ABC',
-        c: '#3bb54a',
-        tc: '#ffffff',
-        on: false,
-      },
-    },
-  };
-}
+  const dateText = `${now.getMonth() + 1}/${now.getDate()}`;
+  const weekText = '周' + '日一二三四五六'[now.getDay()];
+  const lunarText = getLunarText(now);
 
-export function fontColorToCss(f: FontColorConfig): string {
-  return f.mode === 'solid'
-    ? `linear-gradient(${f.c1}, ${f.c1})`
-    : `linear-gradient(${f.ang}deg, ${f.c1}, ${f.c2})`;
+  return {
+    previewScreen: 'home',
+    skin: 0,
+    animation: 1, // 滚动
+    savedOrientation: 0,
+    minuteFaceEnabled: true,
+    minuteTriggerSecond: 10,
+    durationSeconds: 15,
+
+    defaultColorHex: '#ffffff',
+    clockColors: Array.from({ length: 8 }, () => ({
+      mode: 0 as const,
+      topHex: '#ffffff',
+      bottomHex: '#ffffff',
+    })),
+
+    cardEnabled: false,
+    cardBgHex: '#ffffff',
+
+    homeTags: [1, 2, 3],
+    tagColors: BUILTIN_TAGS_FACTORY.map((t) => ({
+      id: t.id,
+      key: t.key,
+      name: t.name,
+      sample:
+        t.id === 1 ? dateText : t.id === 2 ? weekText : t.id === 3 ? lunarText : t.sample,
+      local: t.local,
+      mode: 0 as const,
+      bgHex: t.bgHex,
+      fgHex: t.fgHex,
+    })),
+
+    defaultBrightness: 100,
+    nightBrightness: 20,
+    nightStartHour: 0,
+    nightEndHour: 0,
+    nightPreview: false,
+
+    faceFgHex: '#e7e7e8',
+    faceEyeHex: '#121212',
+    faceBadgeHex: '#ff5b1c',
+    badgeVisible: true,
+    badgePos: 0,
+    startupBeep: true,
+
+    agentStyle: {
+      statusTitle: '工作中',
+      sourceLabel: 'Codex',
+      dotHex: '#58b4ff',
+      chipBgHex: '#21252b',
+      chipFgHex: '#ffffff',
+      barHex: '#45b7ff',
+      textTopHex: '#ffffff',
+      textBottomHex: '#86d2ff',
+    },
+
+    fontA: "'Chakra Petch'",
+  };
 }
 
 export function isDarkHex(hex: string): boolean {
@@ -161,7 +198,23 @@ export function isDarkHex(hex: string): boolean {
   return 0.299 * r + 0.587 * g + 0.114 * b < 70;
 }
 
-export function parseTimeToMinutes(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map((x) => Number.parseInt(x, 10) || 0);
-  return h * 60 + m;
-}
+export const CLOCK_ANIMATION_LABELS: Array<{ id: number; label: string }> = [
+  { id: 0, label: '静态' },
+  { id: 1, label: '滚动' },
+  { id: 2, label: '擦除' },
+  { id: 3, label: '淡入淡出' },
+  { id: 4, label: '翻页' },
+];
+
+export const CLOCK_ELEMENT_LABELS = [
+  '时十',
+  '时个',
+  '冒号1',
+  '分十',
+  '分个',
+  '冒号2',
+  '秒十',
+  '秒个',
+] as const;
+
+export const BADGE_POS_LABELS = ['右上', '右下', '左上', '左下'] as const;

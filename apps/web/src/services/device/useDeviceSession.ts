@@ -4,7 +4,9 @@ import {
   PeekBitClient,
   WebSerialTransport,
   probeLocalBridge,
+  type AgentPreviewOptions,
   type BoardManifest,
+  type DeviceReadbackConfig,
   type FlashProgress,
   type HandshakeResult,
   type IPeekBitTransport,
@@ -209,6 +211,30 @@ export function useDeviceSession() {
     await clientRef.current.syncTime(new Date());
   }, []);
 
+  const readDeviceConfig = useCallback(async (): Promise<DeviceReadbackConfig | null> => {
+    if (!clientRef.current || !transportRef.current?.isConnected) return null;
+    return clientRef.current.readDeviceConfig();
+  }, []);
+
+  const previewAgentStatus = useCallback(async (opts?: AgentPreviewOptions) => {
+    if (!clientRef.current || !transportRef.current?.isConnected) {
+      throw new Error('当前未连接设备，无法推送 Agent 预览');
+    }
+    await clientRef.current.previewAgentStatus(opts);
+  }, []);
+
+  const clearAgentStatus = useCallback(async () => {
+    if (!clientRef.current || !transportRef.current?.isConnected) return;
+    await clientRef.current.clearAgentStatus();
+  }, []);
+
+  const factoryReset = useCallback(async () => {
+    if (!clientRef.current || !transportRef.current?.isConnected) {
+      throw new Error('当前未连接设备');
+    }
+    await clientRef.current.factoryReset();
+  }, []);
+
   return {
     state,
     connect,
@@ -218,5 +244,9 @@ export function useDeviceSession() {
     syncAppearance,
     previewBrightness,
     syncTime,
+    readDeviceConfig,
+    previewAgentStatus,
+    clearAgentStatus,
+    factoryReset,
   };
 }

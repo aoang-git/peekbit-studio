@@ -1,5 +1,6 @@
 export * from './boards/types';
 export * from './boards/registry';
+export * from './firmwares/registry';
 export * from './crc32c';
 export * from './cobs';
 export * from './ufw1';

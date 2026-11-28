@@ -4,15 +4,17 @@ import {
   Check,
   Download,
   Info,
+  ShieldCheck,
   Terminal,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { BoardRegistry, type BoardManifest } from '@peekbit/protocol';
+import { DeviceCase } from '@/components/DeviceCase';
 import { PixelSprite } from '@/components/PixelSprite';
 import { ScreenPreview } from '@/components/ScreenPreview';
-import type { AppearanceConfig, MediaSlotItem } from '@/types/workbench';
+import type { AppearanceConfig, FontSlotItem, MediaSlotItem } from '@/types/workbench';
 
 const FONT_CHOICES = [
   { name: 'Chakra Petch', ff: "'Chakra Petch'", by: '官方 · 默认' },
@@ -164,7 +166,8 @@ export function DownloadsModal({
                 <ScreenPreview
                   board={barBoard}
                   timeText="010715"
-                  override={{ lay: 'agent', av: 'face' }}
+                  modeOverride="agent"
+                  override={{ av: 'face' }}
                 />
               </div>
             </div>
@@ -301,6 +304,7 @@ export function SlotEditorModal({
               <ScreenPreview
                 board={board}
                 timeText={timeText}
+                modeOverride="face"
                 override={{
                   av: slot?.kind === 'spr' && slot.sprite ? slot.sprite : 'face',
                 }}
@@ -491,6 +495,193 @@ export function FontTunerModal({
           >
             <Check className="ic" />
             应用到槽位
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ShareModal({
+  open,
+  board,
+  config,
+  fontSlots,
+  mediaSlots,
+  timeText,
+  onClose,
+  onDownloadLocal,
+  onPublishPlaceholder,
+}: {
+  open: boolean;
+  board: BoardManifest;
+  config: AppearanceConfig;
+  fontSlots: FontSlotItem[];
+  mediaSlots: MediaSlotItem[];
+  timeText: string;
+  onClose: () => void;
+  onDownloadLocal: (title: string, desc: string) => void;
+  onPublishPlaceholder: (title: string) => void;
+}) {
+  const [title, setTitle] = useState('橙色工位 · 我的配色');
+  const [desc, setDesc] = useState('本机配置区导出，可整包导入或拆解混搭到任意槽位。');
+  const [inclStyle, setInclStyle] = useState(true);
+  const [inclFonts, setInclFonts] = useState(true);
+  const [inclMedia, setInclMedia] = useState(true);
+
+  if (!open) return null;
+  const uiMeta = BoardRegistry.getUiMeta(board);
+
+  return (
+    <div
+      className="modal-wrap"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modal md">
+        <div className="m-head">
+          <div>
+            <div className="eyebrow">Share & Backup · .pbtheme v1</div>
+            <h3>分享或导出本机配置包</h3>
+          </div>
+          <button className="btn icon" style={{ marginLeft: 'auto' }} onClick={onClose}>
+            <X className="ic" />
+          </button>
+        </div>
+
+        <div
+          className="m-body"
+          style={{ display: 'grid', gridTemplateColumns: '1fr 310px', gap: 20 }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)' }}>
+                配置包标题
+              </label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)' }}>
+                简介说明
+              </label>
+              <textarea
+                rows={2}
+                value={desc}
+                onChange={(e) => setDesc(e.target.value)}
+              />
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)' }}>
+                包含内容（社区支持整包预览，也支持单项自由混搭）
+              </label>
+              <div style={{ display: 'grid', gap: 6 }}>
+                <label className="sw">
+                  <input
+                    type="checkbox"
+                    checked={inclStyle}
+                    onChange={(e) => setInclStyle(e.target.checked)}
+                  />
+                  <span />
+                  时钟颜色 / 标签 / 动画 / 亮度参数
+                </label>
+                <label className="sw">
+                  <input
+                    type="checkbox"
+                    checked={inclFonts}
+                    onChange={(e) => setInclFonts(e.target.checked)}
+                  />
+                  <span />
+                  字体槽配置（{fontSlots.filter((f) => f.ff).length} 个已配置）
+                </label>
+                <label className="sw">
+                  <input
+                    type="checkbox"
+                    checked={inclMedia}
+                    onChange={(e) => setInclMedia(e.target.checked)}
+                  />
+                  <span />
+                  图片 / GIF 槽位（{mediaSlots.length} / 32 槽）
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div
+              style={{
+                borderRadius: 12,
+                padding: 12,
+                background: 'var(--accent-soft)',
+                border: '1px solid color-mix(in srgb, var(--accent) 30%, transparent)',
+                fontSize: 12,
+                lineHeight: 1.55,
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontWeight: 700,
+                  color: 'var(--accent)',
+                  marginBottom: 4,
+                }}
+              >
+                <ShieldCheck style={{ width: 15, height: 15 }} />
+                已自动识别适用硬件
+              </div>
+              目标板卡 <span className="mono">{board.boardId}</span>（{uiMeta.shortName}），采用纯语义{' '}
+              <span className="mono">.pbtheme v1</span> 格式，不含裸 Flash 镜像。
+            </div>
+
+            <div
+              style={{
+                borderRadius: 14,
+                padding: 16,
+                background: 'radial-gradient(100% 100% at 50% 0, var(--stage-a), var(--stage-b))',
+                border: '1px solid var(--line)',
+                display: 'grid',
+                placeItems: 'center',
+              }}
+            >
+              <DeviceCase board={board} caseColor={uiMeta.defaultCaseColor}>
+                <ScreenPreview board={board} timeText={timeText} config={config} />
+              </DeviceCase>
+            </div>
+          </div>
+        </div>
+
+        <div className="m-foot">
+          <span className="muted" style={{ fontSize: 12 }}>
+            社区后端接入前，可先导出本地 .pbtheme 文件备份或互传
+          </span>
+          <span className="spacer" />
+          <button
+            className="btn"
+            onClick={() => {
+              onDownloadLocal(title, desc);
+              onClose();
+            }}
+          >
+            <Download className="ic" />
+            保存为 .pbtheme
+          </button>
+          <button
+            className="btn primary"
+            onClick={() => {
+              onPublishPlaceholder(title);
+              onClose();
+            }}
+          >
+            <Upload className="ic" />
+            发布到社区（占位）
           </button>
         </div>
       </div>

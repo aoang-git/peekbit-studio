@@ -1,4 +1,4 @@
-import type { ClockLayout, SpriteName } from '@/types/workbench';
+import type { PreviewScreenMode, SpriteName } from '@/types/workbench';
 
 export type CommunityItemType = 'theme' | 'pack' | 'gif' | 'font';
 export type CommunityHardwareTag = 'bar-279' | 'mini-169' | 'both';
@@ -28,11 +28,11 @@ export interface CommunityPlaceholderItem {
   desc: string;
   includes: string[];
   cfg?: {
-    lay?: ClockLayout;
+    mode?: PreviewScreenMode;
     av?: 'face' | SpriteName;
+    cardEnabled?: boolean;
     tb?: string;
     fa?: string;
-    fb?: string;
     time?: string;
   };
   sprites?: SpriteName[];

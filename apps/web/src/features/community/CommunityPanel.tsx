@@ -26,7 +26,7 @@ interface CommunityPanelProps {
   items: CommunityPlaceholderItem[];
   selectedBoard: BoardManifest | null;
   searchQuery: string;
-  onPlaceholderAction: (title: string) => void;
+  onLoadItemToWorkspace: (item: CommunityPlaceholderItem) => void;
 }
 
 const TYPE_META: Record<CommunityItemType, { label: string }> = {
@@ -46,7 +46,7 @@ export function CommunityPanel({
   items,
   selectedBoard,
   searchQuery,
-  onPlaceholderAction,
+  onLoadItemToWorkspace,
 }: CommunityPanelProps) {
   const [typeFilter, setTypeFilter] = useState<'all' | CommunityItemType>('all');
   const [hwFilter, setHwFilter] = useState<'all' | 'bar-279' | 'mini-169'>('all');
@@ -201,6 +201,7 @@ export function CommunityPanel({
                           <ScreenPreview
                             board={previewBoard}
                             timeText={item.cfg?.time ?? '014829'}
+                            modeOverride={item.cfg?.mode ?? 'home'}
                             override={item.cfg}
                           />
                         </DeviceCase>
@@ -209,6 +210,7 @@ export function CommunityPanel({
                           <ScreenPreview
                             board={previewBoard}
                             timeText={item.cfg?.time ?? '014829'}
+                            modeOverride={item.cfg?.mode ?? 'home'}
                             override={item.cfg}
                           />
                         </div>
@@ -300,10 +302,10 @@ export function CommunityPanel({
                           </span>
                           <button
                             className="btn primary sm"
-                            onClick={() => onPlaceholderAction(item.title)}
+                            onClick={() => onLoadItemToWorkspace(item)}
                           >
                             <Zap style={{ width: 13, height: 13 }} />
-                            一键应用
+                            载入本机配置
                           </button>
                         </>
                       ) : (
@@ -314,10 +316,10 @@ export function CommunityPanel({
                           </span>
                           <button
                             className="btn sm"
-                            onClick={() => onPlaceholderAction(item.title)}
+                            onClick={() => onLoadItemToWorkspace(item)}
                           >
                             <Download style={{ width: 13, height: 13 }} />
-                            预览
+                            混搭载入
                           </button>
                         </>
                       )}

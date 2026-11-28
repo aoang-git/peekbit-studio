@@ -1,5 +1,5 @@
 /**
- * 协议核心载荷编解码器（严格小端 LE）
+ * 协议核心载荷编解码器（严格小端 LE，100% 对齐 NV3007_CLOCK_USB_UFW1.md）
  */
 
 export interface HelloInfo {
@@ -61,6 +61,111 @@ export interface DeviceStatusV2 {
   styleFlags: number;
   label: string;
 }
+
+/** 0x37 GET_DEVICE_SETTINGS（15 B，wire schema 3） */
+export interface DeviceSettingsData {
+  schema: number;
+  storageStatus: number;
+  minuteFaceEnabled: boolean;
+  minuteTriggerSecond: number;
+  colorRgb565: number;
+  colorHex: string;
+  skin: number; // 0=内置1, 1=内置2, 2=自定义槽0, 3=自定义槽1
+  animation: number; // 0=静态, 1=滚动, 2=擦除, 3=淡入淡出, 4=翻页
+  savedOrientation: number; // 0=正向, 1=旋转180°
+  activeOrientation: number;
+  durationSeconds: number; // 1..60（60=常驻表情）
+  generation: number;
+}
+
+/** 0x3B/0x3C 时钟 8 元素配色：时十, 时个, 冒号1, 分十, 分个, 冒号2, 秒十, 秒个 */
+export type ClockColorMode = 0 | 1 | 2; // 0=继承默认, 1=纯色, 2=上下渐变
+
+export interface ClockColorEntry {
+  mode: ClockColorMode;
+  topRgb565: number;
+  bottomRgb565: number;
+  topHex: string;
+  bottomHex: string;
+}
+
+export interface ClockColorProfileData {
+  schema: number;
+  storageStatus: number;
+  defaultRgb565: number;
+  defaultHex: string;
+  entries: ClockColorEntry[]; // 固定 8 项
+  generation: number;
+}
+
+/** 0x50 GET_CLOCK_STYLE（9 B） */
+export interface ClockStyleConfig {
+  schema: number;
+  storageStatus: number;
+  cardEnabled: boolean;
+  cardBgRgb565: number;
+  cardBgHex: string;
+  generation: number;
+}
+
+/** 0x52/0x53 底部 8 个内置标签配色（1日期..8网速） */
+export interface TagColorEntry {
+  mode: 0 | 1; // 0=出厂默认, 1=自定义
+  bgRgb565: number;
+  fgRgb565: number;
+  bgHex: string;
+  fgHex: string;
+}
+
+export interface TagColorProfileData {
+  schema: number;
+  storageStatus: number;
+  entries: TagColorEntry[]; // 固定 8 项
+  generation: number;
+}
+
+/** 0x54 GET_BRIGHTNESS（12 B） */
+export interface BrightnessConfig {
+  schema: number;
+  storageStatus: number;
+  defaultBrightness: number; // 1..100
+  nightBrightness: number; // 0..100
+  nightStartHour: number; // 0..23
+  nightEndHour: number; // 0..23（start == end 关闭夜间降亮）
+  activeBrightness: number;
+  flags: number; // bit0=当前夜间时段, bit1=预览覆盖中
+  generation: number;
+}
+
+/** 0x58 GET_FACE_EXT（15 B，Domain 1） */
+export interface FaceExtConfig {
+  schema: number;
+  storageStatus: number;
+  faceFgRgb565: number;
+  faceEyeRgb565: number;
+  faceBadgeRgb565: number;
+  faceFgHex: string;
+  faceEyeHex: string;
+  faceBadgeHex: string;
+  badgeVisible: boolean;
+  badgePos: number; // 0=右上, 1=右下, 2=左上, 3=左下
+  startupBeep: boolean;
+  generation: number;
+}
+
+/**
+ * 固件内置 8 标签出厂默认配色（对齐 NV3007_CLOCK_USB_UFW1.md）
+ */
+export const BUILTIN_TAGS_FACTORY = [
+  { id: 1, key: 'date', name: '日期', sample: '11/28', bgHex: '#e73831', fgHex: '#ffffff', local: true },
+  { id: 2, key: 'week', name: '星期', sample: '周六', bgHex: '#18aa5a', fgHex: '#ffffff', local: true },
+  { id: 3, key: 'lunar', name: '农历', sample: '农历十月', bgHex: '#219aff', fgHex: '#ffffff', local: true },
+  { id: 4, key: 'weather', name: '天气', sample: '晴 22℃', bgHex: '#0096ad', fgHex: '#ffffff', local: false },
+  { id: 5, key: 'fans', name: '粉丝', sample: '12.8k', bgHex: '#7b4dff', fgHex: '#ffffff', local: false },
+  { id: 6, key: 'hardware', name: '硬件', sample: 'CPU 42℃', bgHex: '#f77d00', fgHex: '#ffffff', local: false },
+  { id: 7, key: 'ip', name: 'IP', sample: '192.168.1.8', bgHex: '#425963', fgHex: '#ffffff', local: false },
+  { id: 8, key: 'net', name: '网速', sample: '1.2M/s', bgHex: '#e7ebef', fgHex: '#111111', local: false },
+] as const;
 
 export function hexToRgb565(hex: string): number {
   const clean = hex.replace('#', '').trim();
@@ -198,9 +303,7 @@ export function parseGetStatusResponse(data: Uint8Array): DeviceStatusV2 {
   };
 }
 
-/**
- * 0x30 SET_TIME：8 字节 [year-2000, month, day, hour, min, sec, weekday(1..7), 0]
- */
+/** 0x30 SET_TIME：8 B */
 export function buildSetTimePayload(date: Date = new Date()): Uint8Array {
   const year = Math.max(0, Math.min(99, date.getFullYear() - 2000));
   const weekday = date.getDay() === 0 ? 7 : date.getDay();
@@ -216,22 +319,19 @@ export function buildSetTimePayload(date: Date = new Date()): Uint8Array {
   ]);
 }
 
-/**
- * 0x32 SET_HOME：skin(u8) + count(u8) + tags[count]
- */
+/** 0x32 SET_HOME：skin(u8) + count(u8, 0..5) + tags[count] */
 export function buildSetHomePayload(skin: number, tags: number[]): Uint8Array {
-  const buf = new Uint8Array(2 + tags.length);
+  const unique = Array.from(new Set(tags)).slice(0, 5);
+  const buf = new Uint8Array(2 + unique.length);
   buf[0] = skin & 0xff;
-  buf[1] = tags.length & 0xff;
-  tags.forEach((tag, idx) => {
+  buf[1] = unique.length & 0xff;
+  unique.forEach((tag, idx) => {
     buf[2 + idx] = tag & 0xff;
   });
   return buf;
 }
 
-/**
- * 0x33 SET_TAG：tag_id(u8) + type(u8) + ttl_s(u16 LE) + text_ascii
- */
+/** 0x33 SET_TAG：tag_id(u8) + type(u8) + ttl_s(u16 LE) + text_ascii */
 export function buildSetTagPayload(
   tagId: number,
   type: number,
@@ -250,25 +350,121 @@ export function buildSetTagPayload(
   return buf;
 }
 
-/**
- * 0x36 SET_CLOCK_ANIM：anim_id(u8) + duration_ms(u16 LE) + flags(u8)
- */
-export function buildSetClockAnimPayload(
-  animId: number,
-  durationMs: number,
-  flags = 0,
-): Uint8Array {
-  const buf = new Uint8Array(4);
+/** 0x36 SET_CLOCK_ANIM：1 B mode(u8)：0=静态, 1=滚动, 2=擦除, 3=淡入淡出, 4=翻页 */
+export function buildSetClockAnimPayload(mode: number): Uint8Array {
+  return new Uint8Array([mode & 0xff]);
+}
+
+/** 0x37 GET_DEVICE_SETTINGS（15 B） */
+export function parseGetDeviceSettingsResponse(data: Uint8Array): DeviceSettingsData {
+  if (data.length < 15) {
+    throw new Error(`GET_DEVICE_SETTINGS 响应长度不足：${data.length} B（期望 15 B）`);
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const colorRgb565 = view.getUint16(4, true);
+  return {
+    schema: view.getUint8(0),
+    storageStatus: view.getUint8(1),
+    minuteFaceEnabled: view.getUint8(2) !== 0,
+    minuteTriggerSecond: view.getUint8(3),
+    colorRgb565,
+    colorHex: rgb565ToHex(colorRgb565),
+    skin: view.getUint8(6),
+    animation: view.getUint8(7),
+    savedOrientation: view.getUint8(8),
+    activeOrientation: view.getUint8(9),
+    durationSeconds: view.getUint8(10),
+    generation: view.getUint32(11, true),
+  };
+}
+
+/** 0x38 SET_DEVICE_SETTINGS（13 B，wire schema 4） */
+export function buildSetDeviceSettingsPayload(params: {
+  minuteFaceEnabled: boolean;
+  minuteTriggerSecond: number;
+  colorRgb565: number;
+  skin: number;
+  animation: number;
+  savedOrientation: number;
+  durationSeconds: number;
+  fontCrc?: number;
+}): Uint8Array {
+  const buf = new Uint8Array(13);
   const view = new DataView(buf.buffer);
-  view.setUint8(0, animId & 0xff);
-  view.setUint16(1, durationMs & 0xffff, true);
-  view.setUint8(3, flags & 0xff);
+  view.setUint8(0, 4); // wire schema 4
+  view.setUint8(1, params.minuteFaceEnabled ? 1 : 0);
+  view.setUint8(2, Math.max(0, Math.min(59, Math.round(params.minuteTriggerSecond))));
+  view.setUint16(3, params.colorRgb565 & 0xffff, true);
+  view.setUint8(5, params.skin & 0xff);
+  view.setUint8(6, params.animation & 0xff);
+  view.setUint8(7, params.savedOrientation ? 1 : 0);
+  view.setUint8(8, Math.max(1, Math.min(60, Math.round(params.durationSeconds))));
+  view.setUint32(9, (params.fontCrc ?? 0) >>> 0, true);
   return buf;
 }
 
-/**
- * 0x44 PLAYLIST_SET：mode(u8) + count(u8) + wire_ids[count](u32 LE)
- */
+/** 0x3B GET_CLOCK_COLOR_PROFILE（48 B） */
+export function parseGetClockColorProfileResponse(data: Uint8Array): ClockColorProfileData {
+  if (data.length < 48) {
+    throw new Error(`GET_CLOCK_COLOR_PROFILE 响应长度不足：${data.length} B（期望 48 B）`);
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const defaultRgb565 = view.getUint16(2, true);
+  const entries: ClockColorEntry[] = [];
+  for (let i = 0; i < 8; i++) {
+    const base = 4 + i * 5;
+    const mode = view.getUint8(base) as ClockColorMode;
+    const topRgb565 = view.getUint16(base + 1, true);
+    const bottomRgb565 = view.getUint16(base + 3, true);
+    entries.push({
+      mode,
+      topRgb565,
+      bottomRgb565,
+      topHex: rgb565ToHex(topRgb565),
+      bottomHex: rgb565ToHex(bottomRgb565),
+    });
+  }
+  return {
+    schema: view.getUint8(0),
+    storageStatus: view.getUint8(1),
+    defaultRgb565,
+    defaultHex: rgb565ToHex(defaultRgb565),
+    entries,
+    generation: view.getUint32(44, true),
+  };
+}
+
+/** 0x3C SET_CLOCK_COLOR_PROFILE（43 B，schema 1） */
+export function buildSetClockColorProfilePayload(
+  defaultRgb565: number,
+  entries: Array<{ mode: ClockColorMode; topRgb565: number; bottomRgb565: number }>,
+): Uint8Array {
+  if (entries.length !== 8) {
+    throw new Error(`SET_CLOCK_COLOR_PROFILE 需要 8 项，当前为 ${entries.length}`);
+  }
+  const buf = new Uint8Array(43);
+  const view = new DataView(buf.buffer);
+  view.setUint8(0, 1);
+  view.setUint16(1, defaultRgb565 & 0xffff, true);
+  for (let i = 0; i < 8; i++) {
+    const e = entries[i];
+    const base = 3 + i * 5;
+    view.setUint8(base, e.mode);
+    if (e.mode === 0) {
+      view.setUint16(base + 1, 0, true);
+      view.setUint16(base + 3, 0, true);
+    } else if (e.mode === 1) {
+      view.setUint16(base + 1, e.topRgb565 & 0xffff, true);
+      view.setUint16(base + 3, e.topRgb565 & 0xffff, true);
+    } else {
+      view.setUint16(base + 1, e.topRgb565 & 0xffff, true);
+      view.setUint16(base + 3, e.bottomRgb565 & 0xffff, true);
+    }
+  }
+  return buf;
+}
+
+/** 0x44 PLAYLIST_SET：mode(u8) + count(u8) + wire_ids[count](u32 LE) */
 export function buildPlaylistSetPayload(mode: number, wireIds: number[]): Uint8Array {
   const buf = new Uint8Array(2 + wireIds.length * 4);
   const view = new DataView(buf.buffer);
@@ -280,9 +476,24 @@ export function buildPlaylistSetPayload(mode: number, wireIds: number[]): Uint8A
   return buf;
 }
 
-/**
- * 0x51 SET_CLOCK_STYLE：schema(u8=1) + card_enabled(u8) + card_bg_rgb565(u16 LE)
- */
+/** 0x50 GET_CLOCK_STYLE（9 B） */
+export function parseGetClockStyleResponse(data: Uint8Array): ClockStyleConfig {
+  if (data.length < 9) {
+    throw new Error(`GET_CLOCK_STYLE 响应长度不足：${data.length} B（期望 9 B）`);
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const cardBgRgb565 = view.getUint16(3, true);
+  return {
+    schema: view.getUint8(0),
+    storageStatus: view.getUint8(1),
+    cardEnabled: view.getUint8(2) !== 0,
+    cardBgRgb565,
+    cardBgHex: rgb565ToHex(cardBgRgb565),
+    generation: view.getUint32(5, true),
+  };
+}
+
+/** 0x51 SET_CLOCK_STYLE（4 B）：schema(u8=1) + card_enabled(u8) + card_bg_rgb565(u16 LE) */
 export function buildSetClockStylePayload(
   cardEnabled: boolean,
   cardBgRgb565: number,
@@ -295,37 +506,151 @@ export function buildSetClockStylePayload(
   return buf;
 }
 
-/**
- * 0x55 SET_BRIGHTNESS：schema(u8=1) + day_pct(u8) + night_enabled(u8) + night_pct(u8) + start_min(u16 LE) + end_min(u16 LE)
- */
-export function buildSetBrightnessPayload(params: {
-  dayPercent: number;
-  nightEnabled: boolean;
-  nightPercent: number;
-  nightStartMinutes: number;
-  nightEndMinutes: number;
-}): Uint8Array {
-  const buf = new Uint8Array(8);
+/** 0x52 GET_TAG_COLOR_PROFILE（46 B） */
+export function parseGetTagColorProfileResponse(data: Uint8Array): TagColorProfileData {
+  if (data.length < 46) {
+    throw new Error(`GET_TAG_COLOR_PROFILE 响应长度不足：${data.length} B（期望 46 B）`);
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const entries: TagColorEntry[] = [];
+  for (let i = 0; i < 8; i++) {
+    const base = 2 + i * 5;
+    const mode = (view.getUint8(base) ? 1 : 0) as 0 | 1;
+    const bgRgb565 = view.getUint16(base + 1, true);
+    const fgRgb565 = view.getUint16(base + 3, true);
+    const factory = BUILTIN_TAGS_FACTORY[i];
+    entries.push({
+      mode,
+      bgRgb565,
+      fgRgb565,
+      bgHex: mode === 1 ? rgb565ToHex(bgRgb565) : factory.bgHex,
+      fgHex: mode === 1 ? rgb565ToHex(fgRgb565) : factory.fgHex,
+    });
+  }
+  return {
+    schema: view.getUint8(0),
+    storageStatus: view.getUint8(1),
+    entries,
+    generation: view.getUint32(42, true),
+  };
+}
+
+/** 0x53 SET_TAG_COLOR_PROFILE（41 B，schema 1） */
+export function buildSetTagColorProfilePayload(
+  entries: Array<{ mode: 0 | 1; bgRgb565: number; fgRgb565: number }>,
+): Uint8Array {
+  if (entries.length !== 8) {
+    throw new Error(`SET_TAG_COLOR_PROFILE 需要 8 项，当前为 ${entries.length}`);
+  }
+  const buf = new Uint8Array(41);
   const view = new DataView(buf.buffer);
   view.setUint8(0, 1);
-  view.setUint8(1, Math.max(1, Math.min(100, Math.round(params.dayPercent))));
-  view.setUint8(2, params.nightEnabled ? 1 : 0);
-  view.setUint8(3, Math.max(1, Math.min(100, Math.round(params.nightPercent))));
-  view.setUint16(4, params.nightStartMinutes & 0xffff, true);
-  view.setUint16(6, params.nightEndMinutes & 0xffff, true);
+  for (let i = 0; i < 8; i++) {
+    const e = entries[i];
+    const base = 1 + i * 5;
+    view.setUint8(base, e.mode);
+    if (e.mode === 0) {
+      view.setUint16(base + 1, 0, true);
+      view.setUint16(base + 3, 0, true);
+    } else {
+      view.setUint16(base + 1, e.bgRgb565 & 0xffff, true);
+      view.setUint16(base + 3, e.fgRgb565 & 0xffff, true);
+    }
+  }
   return buf;
 }
 
-/**
- * 0x56 SET_BRIGHTNESS_PREVIEW：level_pct(u8)（仅写 RAM，15s 自动过期）
- */
-export function buildSetBrightnessPreviewPayload(percent: number): Uint8Array {
-  return new Uint8Array([Math.max(1, Math.min(100, Math.round(percent)))]);
+/** 0x54 GET_BRIGHTNESS（12 B） */
+export function parseGetBrightnessResponse(data: Uint8Array): BrightnessConfig {
+  if (data.length < 12) {
+    throw new Error(`GET_BRIGHTNESS 响应长度不足：${data.length} B（期望 12 B）`);
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  return {
+    schema: view.getUint8(0),
+    storageStatus: view.getUint8(1),
+    defaultBrightness: view.getUint8(2),
+    nightBrightness: view.getUint8(3),
+    nightStartHour: view.getUint8(4),
+    nightEndHour: view.getUint8(5),
+    activeBrightness: view.getUint8(6),
+    flags: view.getUint8(7),
+    generation: view.getUint32(8, true),
+  };
 }
 
-/**
- * 0x06 WRITE：offset(u32 LE) + chunk_bytes
- */
+/** 0x55 SET_BRIGHTNESS（5 B）：schema(1), default(1..100), night(0..100), start_hour(0..23), end_hour(0..23) */
+export function buildSetBrightnessPayload(params: {
+  defaultBrightness: number;
+  nightBrightness: number;
+  nightStartHour: number;
+  nightEndHour: number;
+}): Uint8Array {
+  return new Uint8Array([
+    1,
+    Math.max(1, Math.min(100, Math.round(params.defaultBrightness))),
+    Math.max(0, Math.min(100, Math.round(params.nightBrightness))),
+    Math.max(0, Math.min(23, Math.round(params.nightStartHour))),
+    Math.max(0, Math.min(23, Math.round(params.nightEndHour))),
+  ]);
+}
+
+/** 0x56 SET_BRIGHTNESS_PREVIEW（2 B）：enabled(0/1), brightness(0..100; enabled=0 须为 0) */
+export function buildSetBrightnessPreviewPayload(
+  percent: number,
+  enabled = true,
+): Uint8Array {
+  if (!enabled) return new Uint8Array([0, 0]);
+  return new Uint8Array([1, Math.max(0, Math.min(100, Math.round(percent)))]);
+}
+
+/** 0x58 GET_FACE_EXT（15 B，Domain 1） */
+export function parseGetFaceExtResponse(data: Uint8Array): FaceExtConfig {
+  if (data.length < 15) {
+    throw new Error(`GET_FACE_EXT 响应长度不足：${data.length} B（期望 15 B）`);
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const faceFgRgb565 = view.getUint16(2, true);
+  const faceEyeRgb565 = view.getUint16(4, true);
+  const faceBadgeRgb565 = view.getUint16(6, true);
+  return {
+    schema: view.getUint8(0),
+    storageStatus: view.getUint8(1),
+    faceFgRgb565,
+    faceEyeRgb565,
+    faceBadgeRgb565,
+    faceFgHex: rgb565ToHex(faceFgRgb565),
+    faceEyeHex: rgb565ToHex(faceEyeRgb565),
+    faceBadgeHex: rgb565ToHex(faceBadgeRgb565),
+    badgeVisible: view.getUint8(8) !== 0,
+    badgePos: view.getUint8(9),
+    startupBeep: view.getUint8(10) !== 0,
+    generation: view.getUint32(11, true),
+  };
+}
+
+/** 0x59 SET_FACE_EXT（10 B，Domain 1） */
+export function buildSetFaceExtPayload(params: {
+  faceFgRgb565: number;
+  faceEyeRgb565: number;
+  faceBadgeRgb565: number;
+  badgeVisible: boolean;
+  badgePos: number;
+  startupBeep: boolean;
+}): Uint8Array {
+  const buf = new Uint8Array(10);
+  const view = new DataView(buf.buffer);
+  view.setUint8(0, 1);
+  view.setUint16(1, params.faceFgRgb565 & 0xffff, true);
+  view.setUint16(3, params.faceEyeRgb565 & 0xffff, true);
+  view.setUint16(5, params.faceBadgeRgb565 & 0xffff, true);
+  view.setUint8(7, params.badgeVisible ? 1 : 0);
+  view.setUint8(8, Math.max(0, Math.min(3, Math.round(params.badgePos))));
+  view.setUint8(9, params.startupBeep ? 1 : 0);
+  return buf;
+}
+
+/** 0x06 WRITE：offset(u32 LE) + chunk_bytes */
 export function buildWritePayload(offset: number, chunk: Uint8Array): Uint8Array {
   const buf = new Uint8Array(4 + chunk.length);
   new DataView(buf.buffer).setUint32(0, offset >>> 0, true);
@@ -333,9 +658,7 @@ export function buildWritePayload(offset: number, chunk: Uint8Array): Uint8Array
   return buf;
 }
 
-/**
- * 0x60 STATUS_SET v2（22 B 核心头 + 4*count B 动作 ID + TLV 扩展）
- */
+/** 0x60 STATUS_SET v2（22 B 核心头 + 4*count B 动作 ID + TLV 扩展） */
 export interface StatusSetV2Options {
   statusCode: number;
   sourceHint?: number;
@@ -430,5 +753,19 @@ export function buildStatusSetV2Payload(opts: StatusSetV2Options): Uint8Array {
     offset += tlv.length;
   }
 
+  return buf;
+}
+
+/** 0x61 STATUS_CLEAR（12 B）：epoch:u32, status_instance_id:u32, reason:u8, 0, 0, 0 */
+export function buildStatusClearPayload(
+  epoch = 1,
+  statusInstanceId = 0,
+  reason = 0,
+): Uint8Array {
+  const buf = new Uint8Array(12);
+  const view = new DataView(buf.buffer);
+  view.setUint32(0, epoch >>> 0, true);
+  view.setUint32(4, statusInstanceId >>> 0, true);
+  view.setUint8(8, reason & 0xff);
   return buf;
 }

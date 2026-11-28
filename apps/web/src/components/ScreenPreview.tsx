@@ -1,10 +1,15 @@
 import type { CSSProperties } from 'react';
-import { BoardRegistry, type BoardManifest } from '@peekbit/protocol';
+import {
+  BUILTIN_TAGS_FACTORY,
+  BoardRegistry,
+  type BoardManifest,
+} from '@peekbit/protocol';
 import { PixelSprite } from './PixelSprite';
 import {
-  fontColorToCss,
+  isDarkHex,
   type AppearanceConfig,
-  type ClockLayout,
+  type ClockElementColor,
+  type PreviewScreenMode,
   type SpriteName,
 } from '@/types/workbench';
 
@@ -12,233 +17,471 @@ export interface ScreenPreviewProps {
   board: BoardManifest;
   timeText: string;
   config?: AppearanceConfig;
+  modeOverride?: PreviewScreenMode;
   override?: {
-    lay?: ClockLayout;
     av?: 'face' | SpriteName | 'none';
     tb?: string;
     fa?: string;
-    fb?: string;
     sf?: string;
-    sfb?: string;
-    notile?: boolean;
-    inv?: boolean;
-    blink?: boolean;
+    cardEnabled?: boolean;
   };
   applyBrightness?: boolean;
   animTriggerKey?: number;
 }
 
+const ANIM_ID_TO_CSS = ['none', 'slide', 'slide', 'fade', 'flip'] as const;
+
+function resolveElementGradient(
+  entry: ClockElementColor | undefined,
+  defaultHex: string,
+  cardEnabled: boolean,
+  cardBgHex: string,
+): string {
+  if (!entry || entry.mode === 0) {
+    const c =
+      cardEnabled && !isDarkHex(cardBgHex) && !isDarkHex(defaultHex)
+        ? '#111111'
+        : defaultHex;
+    return `linear-gradient(${c}, ${c})`;
+  }
+  if (entry.mode === 1) {
+    return `linear-gradient(${entry.topHex}, ${entry.topHex})`;
+  }
+  return `linear-gradient(180deg, ${entry.topHex}, ${entry.bottomHex})`;
+}
+
+/**
+ * 1:1 固件屏幕仿真预览组件（严格按固件实际像素比例定位）：
+ * - 主时钟页 (home)：6 位 52×82 等大数字 HH:MM:SS + 底部居中标签栏（占底 29.6%）
+ * - 带表情页 (face)：左侧 x=2.8%, y=6.3%, w=29.2%, h=64.1% 表情区 + 右侧 x=37.8% 同字号 HH:MM + 底部居中标签栏
+ * - Agent 页 (agent)：左侧表情区 + 右侧 x=37.8% 同字号 HH:MM + 底栏左状态字/提示条（对齐表情中心）+ 右来源/计时胶囊（对齐 x=37.8%）
+ */
 export function ScreenPreview({
   board,
   timeText,
   config,
+  modeOverride,
   override,
   applyBrightness = false,
   animTriggerKey = 0,
 }: ScreenPreviewProps) {
   const uiMeta = BoardRegistry.getUiMeta(board);
   const isBar = uiMeta.isWideBar;
-  const rawLay: ClockLayout = override?.lay ?? config?.lay ?? 'tiles';
-  const lay: ClockLayout = !isBar && rawLay === 'tiles6' ? 'tiles' : rawLay;
-
+  const mode: PreviewScreenMode = modeOverride ?? config?.previewScreen ?? 'home';
   const t = timeText.padEnd(6, '0');
-  const avChoice =
-    override?.av ??
-    (config ? (config.av === 'slot' ? 'mushroom' : config.av) : 'face');
 
-  const fa =
-    override?.fa ??
-    (config
-      ? fontColorToCss(config.fa)
-      : lay === 'big' || lay === 'agent'
-        ? 'linear-gradient(#fff,#fff)'
-        : 'linear-gradient(#111,#111)');
+  const cardEnabled = override?.cardEnabled ?? config?.cardEnabled ?? false;
+  const cardBgHex = override?.tb ?? config?.cardBgHex ?? '#ffffff';
+  const defaultColorHex = config?.defaultColorHex ?? '#ffffff';
+  const fontFamily = override?.sf ?? config?.fontA ?? "'Chakra Petch'";
+  const animCss = ANIM_ID_TO_CSS[config?.animation ?? 1] ?? 'none';
 
-  const fb = override?.fb ?? (config ? fontColorToCss(config.fb) : undefined);
-  const tb = override?.tb ?? config?.tb ?? '#f3f3f1';
-  const notile = override?.notile ?? (config ? !config.tile : false);
-  const inv = override?.inv ?? config?.inv ?? false;
-  const blink = override?.blink ?? config?.blink ?? true;
-  const anim = config?.anim ?? 'flip';
-
-  const brightnessVal = config ? (config.night ? config.nbri : config.bri) : 85;
+  const brightnessVal = config
+    ? config.nightPreview
+      ? config.nightBrightness
+      : config.defaultBrightness
+    : 100;
   const filter = applyBrightness
-    ? `brightness(${(0.25 + (0.75 * brightnessVal) / 100).toFixed(2)})`
+    ? `brightness(${(0.2 + (0.8 * brightnessVal) / 100).toFixed(2)})`
     : undefined;
 
   const style: CSSProperties = {
     aspectRatio: `${board.panel.width} / ${board.panel.height}`,
     filter,
-    ['--fa' as string]: fa,
-    ['--fb' as string]: fb ?? fa,
-    ['--tb' as string]: tb,
-    ['--sf' as string]: override?.sf ?? config?.fontA ?? "'Chakra Petch'",
-    ['--sfb' as string]: override?.sfb ?? config?.fontB ?? "'Rajdhani'",
-    ['--face' as string]: config?.face ?? '#e7e7e8',
-    ['--eye' as string]: config?.eye ?? '#121212',
-    ['--ad' as string]: `${config?.dur ?? 450}ms`,
+    ['--tb' as string]: cardBgHex,
+    ['--sf' as string]: fontFamily,
+    ['--face' as string]: config?.faceFgHex ?? '#e7e7e8',
+    ['--eye' as string]: config?.faceEyeHex ?? '#121212',
+    ['--ad' as string]: '360ms',
   };
 
-  const renderDigit = (idx: number) => (
+  // 时钟元素索引：0=H1, 1=H2, 2=冒号1, 3=M1, 4=M2, 5=冒号2, 6=S1, 7=S2
+  const elementGrad = (elIndex: number): string => {
+    if (override?.fa) return override.fa;
+    return resolveElementGradient(
+      config?.clockColors[elIndex],
+      defaultColorHex,
+      cardEnabled,
+      cardBgHex,
+    );
+  };
+
+  // 与固件 52×82 同比例的统一大数字字号（三种模式字号严格一致）
+  const digitFontSize = cardEnabled ? '16.5cqw' : '19.8cqw';
+
+  const renderDigit = (charIdx: number, elIndex: number) => (
     <b
-      key={`${idx}-${animTriggerKey}-${t[idx]}`}
-      className={`dg${idx > 3 ? ' sec' : ''}${animTriggerKey > 0 ? ' chg' : ''}`}
+      key={`${charIdx}-${animTriggerKey}-${t[charIdx]}`}
+      className={`dg${animTriggerKey > 0 ? ' chg' : ''}`}
+      style={{
+        fontSize: digitFontSize,
+        lineHeight: 0.92,
+        backgroundImage: elementGrad(elIndex),
+      }}
     >
-      {t[idx]}
+      {t[charIdx]}
     </b>
   );
 
-  const renderTiles = (indices: number[]) =>
-    indices.map((i) => (
-      <span key={i} className="tile">
-        {renderDigit(i)}
-      </span>
-    ));
-
-  const renderAvatar = () => {
-    if (avChoice === 'none') return null;
-    if (avChoice === 'face') return <div className="face" />;
+  const renderDigitSlot = (charIdx: number, elIndex: number) => {
+    if (cardEnabled) {
+      return (
+        <span
+          key={charIdx}
+          className="tile"
+          style={{
+            width: '12.4cqw',
+            height: '18.2cqw',
+            flex: 'none',
+            borderRadius: '1.4cqw',
+          }}
+        >
+          {renderDigit(charIdx, elIndex)}
+        </span>
+      );
+    }
     return (
-      <div className="spr">
-        <PixelSprite name={avChoice} />
+      <span
+        key={charIdx}
+        style={{
+          width: '12.4cqw',
+          height: '18.2cqw',
+          display: 'grid',
+          placeItems: 'center',
+          flex: 'none',
+        }}
+      >
+        {renderDigit(charIdx, elIndex)}
+      </span>
+    );
+  };
+
+  const renderColon = (elIndex: number) => {
+    const entry = config?.clockColors[elIndex];
+    const topColor = entry && entry.mode !== 0 ? entry.topHex : defaultColorHex;
+    const bottomColor = entry && entry.mode === 2 ? entry.bottomHex : topColor;
+    return (
+      <span
+        style={{
+          width: '3.6cqw',
+          height: '18.2cqw',
+          display: 'inline-flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '3.8cqw',
+          flex: 'none',
+        }}
+      >
+        <i
+          style={{
+            width: '2.1cqw',
+            height: '2.1cqw',
+            borderRadius: '50%',
+            background: topColor,
+            display: 'block',
+          }}
+        />
+        <i
+          style={{
+            width: '2.1cqw',
+            height: '2.1cqw',
+            borderRadius: '50%',
+            background: bottomColor,
+            display: 'block',
+          }}
+        />
+      </span>
+    );
+  };
+
+  const renderFaceBox = () => {
+    const av = override?.av ?? 'face';
+    const badgeVisible = config?.badgeVisible ?? true;
+    const badgeColor = config?.faceBadgeHex ?? '#ff5b1c';
+    const badgePos = config?.badgePos ?? 0; // 0右上 1右下 2左上 3左下
+    const badgeStyle: CSSProperties = {
+      position: 'absolute',
+      width: '18%',
+      height: '24%',
+      borderRadius: '50%',
+      background: badgeColor,
+      top: badgePos === 0 || badgePos === 2 ? '6%' : undefined,
+      bottom: badgePos === 1 || badgePos === 3 ? '6%' : undefined,
+      right: badgePos === 0 || badgePos === 1 ? '8%' : undefined,
+      left: badgePos === 2 || badgePos === 3 ? '8%' : undefined,
+      boxShadow: '0 0 0 1px rgba(0,0,0,0.45)',
+    };
+
+    return (
+      <div
+        style={{
+          position: 'absolute',
+          left: '2.8%',
+          top: '6.3%',
+          width: '29.2%',
+          height: '64.1%',
+          display: 'grid',
+          placeItems: 'center',
+        }}
+      >
+        {av === 'face' ? (
+          <div className="face" style={{ height: '86%', width: 'auto' }} />
+        ) : av !== 'none' ? (
+          <div className="spr" style={{ height: '86%', width: 'auto' }}>
+            <PixelSprite name={av} />
+          </div>
+        ) : null}
+        {badgeVisible && av === 'face' && <i style={badgeStyle} />}
       </div>
     );
   };
 
-  const renderPills = (keys: Array<'date' | 'week' | 'lunar' | 'abc'>) => {
-    const pills = config?.pills;
-    const defaults = {
-      date: { text: '11/28', c: '#e8582b', tc: '#ffffff', on: true },
-      week: { text: '周六', c: '#3a9a55', tc: '#ffffff', on: true },
-      lunar: { text: '农历十月', c: '#3b8fe6', tc: '#ffffff', on: true },
-      abc: { text: 'ABC', c: '#3bb54a', tc: '#ffffff', on: false },
-    };
+  const renderFooterTags = () => {
+    const enabledIds = config?.homeTags ?? [1, 2, 3];
+    const tags = enabledIds
+      .map((id) => {
+        const custom = config?.tagColors.find((x) => x.id === id);
+        if (custom) return custom;
+        const f = BUILTIN_TAGS_FACTORY.find((x) => x.id === id);
+        return f
+          ? { id: f.id, sample: f.sample, bgHex: f.bgHex, fgHex: f.fgHex }
+          : null;
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null)
+      .slice(0, 5);
 
-    return keys
-      .map((k) => pills?.[k] ?? defaults[k])
-      .filter((p) => p.on)
-      .map((p, idx) => (
-        <i
-          key={idx}
-          className="pl"
-          style={{
-            ['--pc' as string]: p.c,
-            ['--pt' as string]: p.tc,
-          }}
-        >
-          {p.text}
-        </i>
-      ));
+    return (
+      <div
+        style={{
+          position: 'absolute',
+          left: '2%',
+          right: '2%',
+          bottom: 0,
+          height: '29.6%',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '1.6cqw',
+        }}
+      >
+        {tags.map((tag) => (
+          <i
+            key={tag.id}
+            className="pl"
+            style={{
+              fontSize: '3.1cqw',
+              padding: '0.65cqw 2.2cqw',
+              ['--pc' as string]: tag.bgHex,
+              ['--pt' as string]: tag.fgHex,
+            }}
+          >
+            {tag.sample}
+          </i>
+        ))}
+      </div>
+    );
   };
 
-  const agentPills = (
-    <>
-      <i className="pl" style={{ ['--pc' as string]: '#1e2833', ['--pt' as string]: '#d5e4f2' }}>
-        <s />
-        Codex
-      </i>
-      <i className="pl" style={{ ['--pc' as string]: '#1e2833', ['--pt' as string]: '#d5e4f2' }}>
-        ◷ 15 s
-      </i>
-    </>
-  );
+  const agent = config?.agentStyle ?? {
+    statusTitle: '工作中',
+    sourceLabel: 'Codex',
+    dotHex: '#58b4ff',
+    chipBgHex: '#21252b',
+    chipFgHex: '#ffffff',
+    barHex: '#45b7ff',
+    textTopHex: '#ffffff',
+    textBottomHex: '#86d2ff',
+  };
 
   const cls = [
     'scr',
     isBar ? 'bar' : 'sq',
-    `l-${lay}`,
-    inv ? 'inv' : '',
-    blink ? 'blink' : '',
-    notile ? 'notile' : '',
+    cardEnabled ? '' : 'notile',
   ]
     .filter(Boolean)
     .join(' ');
 
   return (
-    <div className={cls} data-anim={anim} style={style}>
-      <div className="scr-in">
+    <div className={cls} data-anim={animCss} style={style}>
+      <div className="scr-in" style={isBar ? { padding: 0, display: 'block' } : undefined}>
         {isBar ? (
-          lay === 'tiles' ? (
+          mode === 'home' ? (
+            /* 1. 主时钟页：HH:MM:SS 居中 + 底部 29.6% 标签栏 */
             <>
-              {avChoice !== 'none' && <div className="av">{renderAvatar()}</div>}
-              <div className="main">
-                <div className="digits">{renderTiles([0, 1, 2, 3])}</div>
-                <div className="pills">{renderPills(['date', 'week', 'lunar', 'abc'])}</div>
+              <div
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  right: 0,
+                  top: '6.3%',
+                  height: '62%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.8cqw',
+                }}
+              >
+                {renderDigitSlot(0, 0)}
+                {renderDigitSlot(1, 1)}
+                {renderColon(2)}
+                {renderDigitSlot(2, 3)}
+                {renderDigitSlot(3, 4)}
+                {renderColon(5)}
+                {renderDigitSlot(4, 6)}
+                {renderDigitSlot(5, 7)}
               </div>
+              {renderFooterTags()}
             </>
-          ) : lay === 'tiles6' ? (
-            <div className="main">
-              <div className="digits">{renderTiles([0, 1, 2, 3, 4, 5])}</div>
-              <div className="pills">{renderPills(['date', 'week', 'lunar', 'abc'])}</div>
-            </div>
-          ) : lay === 'big' ? (
-            <div className="main">
-              <div className="big">
-                {renderDigit(0)}
-                {renderDigit(1)}
-                <i className="cl">:</i>
-                {renderDigit(2)}
-                {renderDigit(3)}
-                <i className="cl">:</i>
-                {renderDigit(4)}
-                {renderDigit(5)}
-              </div>
-              <div className="pills">{renderPills(['date', 'week', 'lunar'])}</div>
-            </div>
-          ) : (
+          ) : mode === 'face' ? (
+            /* 2. 带表情时钟页：左侧 125×91 表情 + 右侧 x=37.8% 同字号 HH:MM + 底部居中标签栏 */
             <>
-              <div className="av">
-                {renderAvatar() ?? <div className="face" />}
-                <div className="st">工作中</div>
+              {renderFaceBox()}
+              <div
+                style={{
+                  position: 'absolute',
+                  left: '37.8%',
+                  right: '3%',
+                  top: '6.3%',
+                  height: '62%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'flex-start',
+                  gap: '1.1cqw',
+                }}
+              >
+                {renderDigitSlot(0, 0)}
+                {renderDigitSlot(1, 1)}
+                {renderColon(2)}
+                {renderDigitSlot(2, 3)}
+                {renderDigitSlot(3, 4)}
               </div>
-              <div className="main">
-                <div className="big">
-                  {renderDigit(0)}
-                  {renderDigit(1)}
-                  <i className="cl">:</i>
-                  {renderDigit(2)}
-                  {renderDigit(3)}
-                </div>
-                <div className="pills">{agentPills}</div>
+              {renderFooterTags()}
+            </>
+          ) : (
+            /* 3. Agent 状态页：左侧表情 + 右侧 x=37.8% 同字号 HH:MM + 底部 29.6% 左状态主字/提示条 + 右来源/计时胶囊 */
+            <>
+              {renderFaceBox()}
+              <div
+                style={{
+                  position: 'absolute',
+                  left: '37.8%',
+                  right: '3%',
+                  top: '6.3%',
+                  height: '62%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'flex-start',
+                  gap: '1.1cqw',
+                }}
+              >
+                {renderDigitSlot(0, 0)}
+                {renderDigitSlot(1, 1)}
+                {renderColon(2)}
+                {renderDigitSlot(2, 3)}
+                {renderDigitSlot(3, 4)}
+              </div>
+
+              {/* 底栏左侧：状态主字（上下渐变）+ 提示条，中心对齐上方表情区 */}
+              <div
+                style={{
+                  position: 'absolute',
+                  left: '2.8%',
+                  width: '29.2%',
+                  bottom: 0,
+                  height: '29.6%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '1.1cqw',
+                }}
+              >
+                <span
+                  style={{
+                    fontFamily: 'var(--font-zh)',
+                    fontWeight: 800,
+                    fontSize: '4.4cqw',
+                    lineHeight: 1,
+                    backgroundImage: `linear-gradient(180deg, ${agent.textTopHex}, ${agent.textBottomHex})`,
+                    WebkitBackgroundClip: 'text',
+                    backgroundClip: 'text',
+                    color: 'transparent',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {agent.statusTitle}
+                </span>
+                <span
+                  style={{
+                    width: '66%',
+                    height: '0.9cqw',
+                    borderRadius: '2cqw',
+                    background: agent.barHex,
+                  }}
+                />
+              </div>
+
+              {/* 底栏右侧：来源胶囊（对齐 x=37.8% 首位数字）+ 8px 间距 + 计时胶囊 */}
+              <div
+                style={{
+                  position: 'absolute',
+                  left: '37.8%',
+                  right: '2.5%',
+                  bottom: 0,
+                  height: '29.6%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'flex-start',
+                  gap: '1.8cqw',
+                }}
+              >
+                <i
+                  className="pl"
+                  style={{
+                    fontSize: '3.1cqw',
+                    padding: '0.65cqw 2.1cqw',
+                    ['--pc' as string]: agent.chipBgHex,
+                    ['--pt' as string]: agent.chipFgHex,
+                  }}
+                >
+                  <s style={{ background: agent.dotHex }} />
+                  {agent.sourceLabel || 'SRC UNKNOWN'}
+                </i>
+                <i
+                  className="pl"
+                  style={{
+                    fontSize: '3.1cqw',
+                    padding: '0.65cqw 2.1cqw',
+                    ['--pc' as string]: agent.chipBgHex,
+                    ['--pt' as string]: agent.chipFgHex,
+                  }}
+                >
+                  ◷ 15 s
+                </i>
               </div>
             </>
           )
-        ) : lay === 'big' ? (
-          <>
-            <div className="pills">{renderPills(['date', 'week'])}</div>
-            <div className="big2">
-              <div>
-                {renderDigit(0)}
-                {renderDigit(1)}
-              </div>
-              <div>
-                {renderDigit(2)}
-                {renderDigit(3)}
-              </div>
-            </div>
-            <div className="pills">{renderPills(['lunar'])}</div>
-          </>
-        ) : lay === 'agent' ? (
-          <>
-            {renderAvatar() ?? <div className="face" />}
-            <div className="st">工作中</div>
-            <div className="big">
-              {renderDigit(0)}
-              {renderDigit(1)}
-              <i className="cl">:</i>
-              {renderDigit(2)}
-              {renderDigit(3)}
-            </div>
-            <div className="pills">{agentPills}</div>
-          </>
         ) : (
+          /* 方屏兼容渲染 */
           <>
             <div className="top">
-              {renderAvatar()}
-              <div className="pills col">{renderPills(['date', 'week'])}</div>
+              <div className="face" />
+              <div className="pills col">
+                <i className="pl" style={{ ['--pc' as string]: '#e73831' }}>
+                  11/28
+                </i>
+                <i className="pl" style={{ ['--pc' as string]: '#18aa5a' }}>
+                  周六
+                </i>
+              </div>
             </div>
-            <div className="grid4">{renderTiles([0, 1, 2, 3])}</div>
-            <div className="pills">{renderPills(['lunar', 'abc'])}</div>
+            <div className="grid4">
+              <span className="tile">{renderDigit(0, 0)}</span>
+              <span className="tile">{renderDigit(1, 1)}</span>
+              <span className="tile">{renderDigit(2, 3)}</span>
+              <span className="tile">{renderDigit(3, 4)}</span>
+            </div>
           </>
         )}
       </div>
