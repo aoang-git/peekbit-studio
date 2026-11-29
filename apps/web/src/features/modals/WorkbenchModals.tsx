@@ -28,6 +28,11 @@ import {
   quantizeFramesToSgpkSlot,
   type DecodedSourceMedia,
 } from '@/services/media/quantizer';
+import type {
+  CloudUser,
+  CommunityHardwareTag,
+  CommunityItemType,
+} from '@/services/cloud/types';
 import type { AppearanceConfig, FontSlotItem, MediaSlotItem } from '@/types/workbench';
 
 const FONT_CHOICES = [
@@ -1071,35 +1076,86 @@ export function FontTunerModal({
   );
 }
 
+export interface PublishCommunityPayload {
+  type: CommunityItemType;
+  title: string;
+  desc: string;
+  boardScope: CommunityHardwareTag;
+  appScope: string;
+  fontSlotIdx: 2 | 3;
+}
+
 export function ShareModal({
   open,
   board,
+  firmwareAppId,
+  currentUser,
   config,
   fontSlots,
   mediaSlots,
   timeText,
   onClose,
   onDownloadLocal,
-  onPublishPlaceholder,
+  onRequestLogin,
+  onPublishCloud,
 }: {
   open: boolean;
   board: BoardManifest;
+  firmwareAppId?: string;
+  currentUser: CloudUser | null;
   config: AppearanceConfig;
   fontSlots: FontSlotItem[];
   mediaSlots: MediaSlotItem[];
   timeText: string;
   onClose: () => void;
   onDownloadLocal: (title: string, desc: string) => void;
-  onPublishPlaceholder: (title: string) => void;
+  onRequestLogin: () => void;
+  onPublishCloud: (payload: PublishCommunityPayload) => Promise<void>;
 }) {
   const [title, setTitle] = useState('橙色工位 · 我的配色');
-  const [desc, setDesc] = useState('本机配置区导出，可整包导入或拆解混搭到任意槽位。');
-  const [inclStyle, setInclStyle] = useState(true);
-  const [inclFonts, setInclFonts] = useState(true);
-  const [inclMedia, setInclMedia] = useState(true);
+  const [desc, setDesc] = useState('支持单独套用或自由混搭到任意槽位。');
+  const [publishType, setPublishType] = useState<CommunityItemType>('theme');
+  const [boardScope, setBoardScope] = useState<CommunityHardwareTag>(
+    board.boardId === 'mini-169' ? 'mini-169' : 'bar-279',
+  );
+  const [appScope, setAppScope] = useState<string>('all');
+  const [fontSlotIdx, setFontSlotIdx] = useState<2 | 3>(2);
+  const [busy, setBusy] = useState(false);
+
+  const hasFont0 = Boolean(fontSlots[2]?.sfntBytes);
+  const hasFont1 = Boolean(fontSlots[3]?.sfntBytes);
+  const sgpkCount = mediaSlots.filter((m) => m.kind === 'sgpk' && m.frames?.length).length;
+
+  useEffect(() => {
+    if (!open) return;
+    setBoardScope(board.boardId === 'mini-169' ? 'mini-169' : 'bar-279');
+    if (hasFont0) setFontSlotIdx(2);
+    else if (hasFont1) setFontSlotIdx(3);
+  }, [open, board.boardId, hasFont0, hasFont1]);
 
   if (!open) return null;
   const uiMeta = BoardRegistry.getUiMeta(board);
+
+  const handlePublishClick = async () => {
+    if (!currentUser) {
+      onRequestLogin();
+      return;
+    }
+    setBusy(true);
+    try {
+      await onPublishCloud({
+        type: publishType,
+        title: title.trim() || '我的 PeekBit 配置',
+        desc: desc.trim(),
+        boardScope,
+        appScope,
+        fontSlotIdx,
+      });
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div
@@ -1111,8 +1167,8 @@ export function ShareModal({
       <div className="modal md">
         <div className="m-head">
           <div>
-            <div className="eyebrow">Share & Backup · .pbtheme v1</div>
-            <h3>分享或导出本机配置包</h3>
+            <div className="eyebrow">Share & Backup · 解耦独立发布 / .pbtheme v1</div>
+            <h3>发布到社区或导出本地配置</h3>
           </div>
           <button className="btn icon" style={{ marginLeft: 'auto' }} onClick={onClose}>
             <X className="ic" />
@@ -1126,7 +1182,62 @@ export function ShareModal({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)' }}>
-                配置包标题
+                发布类型（配置、字库、GIF 彼此解耦，可单独发布）
+              </label>
+              <div className="seg full">
+                {(
+                  [
+                    ['theme', '纯主题配置'],
+                    ['font', '仅字体'],
+                    ['gif', '仅图片/GIF'],
+                    ['pack', '完整打包'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={publishType === k ? 'active' : ''}
+                    onClick={() => setPublishType(k)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {publishType === 'font' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="muted" style={{ fontSize: 12 }}>选择字库槽：</span>
+                <div className="seg">
+                  <button
+                    type="button"
+                    disabled={!hasFont0}
+                    className={fontSlotIdx === 2 ? 'active' : ''}
+                    onClick={() => setFontSlotIdx(2)}
+                  >
+                    自定义槽 1 {hasFont0 ? `(${fontSlots[2]?.name || '已就绪'})` : '(空)'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!hasFont1}
+                    className={fontSlotIdx === 3 ? 'active' : ''}
+                    onClick={() => setFontSlotIdx(3)}
+                  >
+                    自定义槽 2 {hasFont1 ? `(${fontSlots[3]?.name || '已就绪'})` : '(空)'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {publishType === 'gif' && (
+              <div className="muted" style={{ fontSize: 12 }}>
+                将打包当前工作台中的 {sgpkCount} 个已量化 SGPK v3 媒体槽位上传。
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)' }}>
+                标题
               </label>
               <input
                 type="text"
@@ -1146,38 +1257,23 @@ export function ShareModal({
               />
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)' }}>
-                包含内容（社区支持整包预览，也支持单项自由混搭）
-              </label>
-              <div style={{ display: 'grid', gap: 6 }}>
-                <label className="sw">
-                  <input
-                    type="checkbox"
-                    checked={inclStyle}
-                    onChange={(e) => setInclStyle(e.target.checked)}
-                  />
-                  <span />
-                  时钟颜色 / 标签 / 动画 / 亮度参数
-                </label>
-                <label className="sw">
-                  <input
-                    type="checkbox"
-                    checked={inclFonts}
-                    onChange={(e) => setInclFonts(e.target.checked)}
-                  />
-                  <span />
-                  字体槽配置（{fontSlots.filter((f) => f.ff).length} 个已配置）
-                </label>
-                <label className="sw">
-                  <input
-                    type="checkbox"
-                    checked={inclMedia}
-                    onChange={(e) => setInclMedia(e.target.checked)}
-                  />
-                  <span />
-                  图片 / GIF 槽位（{mediaSlots.length} / 32 槽）
-                </label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <label style={{ fontSize: 11.5, color: 'var(--text-2)' }}>适配硬件</label>
+                <select
+                  value={boardScope}
+                  onChange={(e) => setBoardScope(e.target.value as CommunityHardwareTag)}
+                >
+                  <option value={board.boardId}>{uiMeta.shortName}</option>
+                  <option value="both">双硬件通用</option>
+                </select>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <label style={{ fontSize: 11.5, color: 'var(--text-2)' }}>适配固件形态</label>
+                <select value={appScope} onChange={(e) => setAppScope(e.target.value)}>
+                  <option value="all">全部固件通用</option>
+                  {firmwareAppId && <option value={firmwareAppId}>{firmwareAppId}</option>}
+                </select>
               </div>
             </div>
           </div>
@@ -1204,10 +1300,9 @@ export function ShareModal({
                 }}
               >
                 <ShieldCheck style={{ width: 15, height: 15 }} />
-                已自动识别适用硬件
+                上传即公开展示 · 无需截图
               </div>
-              目标板卡 <span className="mono">{board.boardId}</span>（{uiMeta.shortName}），采用纯语义{' '}
-              <span className="mono">.pbtheme v1</span> 格式，不含裸 Flash 镜像。
+              卡片由前端根据参数实时绘制预览；社区兼容资源可整包拉取或单项增量写入。
             </div>
 
             <div
@@ -1229,7 +1324,7 @@ export function ShareModal({
 
         <div className="m-foot">
           <span className="muted" style={{ fontSize: 12 }}>
-            社区后端接入前，可先导出本地 .pbtheme 文件备份或互传
+            {currentUser ? `当前署名：${currentUser.username}` : '发布前需登录用户名'}
           </span>
           <span className="spacer" />
           <button
@@ -1240,17 +1335,15 @@ export function ShareModal({
             }}
           >
             <Download className="ic" />
-            保存为 .pbtheme
+            导出 .pbtheme
           </button>
           <button
             className="btn primary"
-            onClick={() => {
-              onPublishPlaceholder(title);
-              onClose();
-            }}
+            disabled={busy}
+            onClick={() => void handlePublishClick()}
           >
             <Upload className="ic" />
-            发布到社区（占位）
+            {busy ? '上传中…' : currentUser ? '立即发布到社区' : '登录后发布'}
           </button>
         </div>
       </div>

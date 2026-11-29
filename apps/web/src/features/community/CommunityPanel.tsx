@@ -9,6 +9,7 @@ import {
   Package,
   Palette,
   Play,
+  Trash2,
   Type,
   Zap,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import { DeviceCase } from '@/components/DeviceCase';
 import { PixelSprite } from '@/components/PixelSprite';
 import { ScreenPreview } from '@/components/ScreenPreview';
 import type {
+  CloudUser,
   CommunityHardwareTag,
   CommunityItemType,
   CommunityPlaceholderItem,
@@ -26,6 +28,10 @@ interface CommunityPanelProps {
   items: CommunityPlaceholderItem[];
   selectedBoard: BoardManifest | null;
   searchQuery: string;
+  currentUser: CloudUser | null;
+  isOfflineFallback?: boolean;
+  onToggleLike: (item: CommunityPlaceholderItem) => void;
+  onDeleteItem: (item: CommunityPlaceholderItem) => void;
   onLoadItemToWorkspace: (item: CommunityPlaceholderItem) => void;
 }
 
@@ -46,13 +52,16 @@ export function CommunityPanel({
   items,
   selectedBoard,
   searchQuery,
+  currentUser,
+  isOfflineFallback = false,
+  onToggleLike,
+  onDeleteItem,
   onLoadItemToWorkspace,
 }: CommunityPanelProps) {
   const [typeFilter, setTypeFilter] = useState<'all' | CommunityItemType>('all');
   const [hwFilter, setHwFilter] = useState<'all' | 'bar-279' | 'mini-169'>('all');
   const [compatOnly, setCompatOnly] = useState(false);
   const [sortBy, setSortBy] = useState<'hot' | 'dl' | 'new'>('hot');
-  const [likedIds, setLikedIds] = useState<Set<number>>(() => new Set());
 
   const myBoardId = selectedBoard?.boardId ?? 'bar-279';
   const barBoard = BoardRegistry.requireById('bar-279');
@@ -70,19 +79,11 @@ export function CommunityPanel({
 
     return [...list].sort((a, b) => {
       if (sortBy === 'dl') return b.downloads - a.downloads;
-      if (sortBy === 'new') return b.id - a.id;
+      if (sortBy === 'new') return (b.createdAt ?? b.id) - (a.createdAt ?? a.id);
+      if (Boolean(b.featured) !== Boolean(a.featured)) return b.featured ? 1 : -1;
       return b.likes - a.likes;
     });
   }, [items, typeFilter, hwFilter, compatOnly, sortBy, searchQuery, myBoardId]);
-
-  const toggleLike = (id: number) => {
-    setLikedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
 
   const hwLabel = (hw: CommunityHardwareTag) => {
     if (hw === 'bar-279') return 'BAR 横条屏';
@@ -109,7 +110,7 @@ export function CommunityPanel({
           <h2>社区分享</h2>
         </div>
         <span className="chip" style={{ marginLeft: 'auto', alignSelf: 'center' }}>
-          占位预览 · 后续接入云端
+          {isOfflineFallback ? '离线示例模式' : '云端直连 · 上传即显示'}
         </span>
       </div>
 
@@ -178,12 +179,16 @@ export function CommunityPanel({
         <div className="cards">
           {filtered.length === 0 ? (
             <div className="fw-empty" style={{ gridColumn: '1 / -1' }}>
-              没有符合条件的占位资源，换个筛选条件试试
+              暂无符合条件的云端作品；选择左侧硬件配置好主题/字体/GIF 后，可点「分享配置」发布第一个作品
             </div>
           ) : (
             filtered.map((item) => {
               const isCompat = item.hw === 'both' || item.hw === myBoardId;
-              const liked = likedIds.has(item.id);
+              const liked = Boolean(item.likedByMe);
+              const canDelete =
+                Boolean(currentUser) &&
+                Boolean(item.directPayloadPath) &&
+                (currentUser?.role === 'admin' || currentUser?.id === item.authorId);
               const previewBoard = item.hw === 'mini-169' ? miniBoard : barBoard;
 
               return (
@@ -215,15 +220,32 @@ export function CommunityPanel({
                           />
                         </div>
                       )
-                    ) : item.type === 'gif' && item.sprites ? (
+                    ) : item.type === 'gif' ? (
                       <>
-                        <div className="sp-grid">
-                          {item.sprites.slice(0, 4).map((sp, i) => (
-                            <span key={i} className="sp">
-                              <PixelSprite name={sp} />
+                        {item.sprites ? (
+                          <div className="sp-grid">
+                            {item.sprites.slice(0, 4).map((sp, i) => (
+                              <span key={i} className="sp">
+                                <PixelSprite name={sp} />
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="sp-grid">
+                            <span className="sp">
+                              <PixelSprite name="ghost" />
                             </span>
-                          ))}
-                        </div>
+                            <span className="sp">
+                              <PixelSprite name="cat" />
+                            </span>
+                            <span className="sp">
+                              <PixelSprite name="star" />
+                            </span>
+                            <span className="sp">
+                              <PixelSprite name="heart" />
+                            </span>
+                          </div>
+                        )}
                         {item.gifBadge && (
                           <span className="gif-badge">
                             <Play style={{ width: 10, height: 10 }} />
@@ -279,18 +301,28 @@ export function CommunityPanel({
                       </span>
                       <button
                         className={`stat like${liked ? ' on' : ''}`}
-                        onClick={() => toggleLike(item.id)}
+                        onClick={() => onToggleLike(item)}
                       >
                         <Heart
                           style={{ width: 13, height: 13 }}
                           fill={liked ? 'currentColor' : 'none'}
                         />
-                        <span>{fmtCount(item.likes + (liked ? 1 : 0))}</span>
+                        <span>{fmtCount(item.likes)}</span>
                       </button>
                       <span className="stat">
                         <Download style={{ width: 13, height: 13 }} />
                         {fmtCount(item.downloads)}
                       </span>
+                      {canDelete && (
+                        <button
+                          className="stat"
+                          title="删除该作品"
+                          style={{ color: 'var(--danger)' }}
+                          onClick={() => onDeleteItem(item)}
+                        >
+                          <Trash2 style={{ width: 12, height: 12 }} />
+                        </button>
+                      )}
                     </div>
 
                     <div className="card-foot">
@@ -305,7 +337,13 @@ export function CommunityPanel({
                             onClick={() => onLoadItemToWorkspace(item)}
                           >
                             <Zap style={{ width: 13, height: 13 }} />
-                            载入本机配置
+                            {item.type === 'font'
+                              ? '载入字库槽'
+                              : item.type === 'gif'
+                                ? '追加媒体槽'
+                                : item.type === 'theme'
+                                  ? '套用主题配置'
+                                  : '载入配置包'}
                           </button>
                         </>
                       ) : (

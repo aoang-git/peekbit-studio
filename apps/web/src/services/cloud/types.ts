@@ -3,14 +3,40 @@ import type { PreviewScreenMode, SpriteName } from '@/types/workbench';
 export type CommunityItemType = 'theme' | 'pack' | 'gif' | 'font';
 export type CommunityHardwareTag = 'bar-279' | 'mini-169' | 'both';
 
+export interface CloudUser {
+  id: number;
+  username: string;
+  role: 'user' | 'admin';
+}
+
+export interface FirmwareAppRecord {
+  firmwareId: string;
+  boardId: string;
+  appId: string;
+  panelId: string;
+  displayName: string;
+  summary: string;
+  sortOrder: number;
+  isActive: number;
+  createdAt: number;
+}
+
 export interface FirmwareCatalogItem {
-  id: string;
+  id: string | number;
+  firmwareId?: string;
   boardId: string;
   appId: 'clock-agent-frames' | 'clock-agent-proc' | 'hw-monitor';
+  panelId?: string;
   name: string;
+  channel?: 'stable' | 'beta';
   version: string;
   summary: string;
+  releaseNotes?: string;
+  isLatest?: boolean;
+  fileSha256?: string;
+  fileSize?: number;
   downloadUrl?: string;
+  directDownloadPath?: string;
 }
 
 export interface CommunityPlaceholderItem {
@@ -18,15 +44,22 @@ export interface CommunityPlaceholderItem {
   type: CommunityItemType;
   title: string;
   user: string;
+  authorId?: number;
   hue: number;
   hw: CommunityHardwareTag;
+  appScope?: string;
   fwHint: string;
   likes: number;
   downloads: number;
   featured?: boolean;
   hot?: boolean;
+  likedByMe?: boolean;
   desc: string;
   includes: string[];
+  payloadUrl?: string;
+  directPayloadPath?: string;
+  payloadSize?: number;
+  createdAt?: number;
   cfg?: {
     mode?: PreviewScreenMode;
     av?: 'face' | SpriteName;
@@ -41,9 +74,57 @@ export interface CommunityPlaceholderItem {
   fontGradient?: string;
 }
 
+export interface AdminFirmwareRecord {
+  id: number;
+  firmwareId: string;
+  boardId: string;
+  appId: string;
+  panelId: string;
+  channel: 'stable' | 'beta';
+  version: string;
+  buildVer: number;
+  securityVer: number;
+  minBootVer: number;
+  imageLen: number;
+  fileSha256: string;
+  fileSize: number;
+  summary: string;
+  releaseNotes: string;
+  isLatest: boolean;
+  status: 'published' | 'yanked';
+  downloadUrl: string;
+  createdAt: number;
+}
+
+export interface AdminCommunityItemRecord {
+  id: number;
+  type: CommunityItemType;
+  title: string;
+  desc: string;
+  authorId: number;
+  user: string;
+  boardScope: CommunityHardwareTag;
+  appScope: string;
+  payloadSize: number;
+  likesCount: number;
+  downloadsCount: number;
+  featured: boolean;
+  status: 'published' | 'hidden';
+  createdAt: number;
+}
+
+export interface AdminUserRecord {
+  id: number;
+  username: string;
+  role: 'user' | 'admin';
+  isBanned: boolean;
+  itemsCount: number;
+  createdAt: number;
+  lastLoginAt: number | null;
+}
+
 /**
- * 云端服务抽象层（ICloudProvider）：
- * 第一阶段社区资源与在线固件列表仅作静态占位展示，后期接入正式服务器时替换此 Provider 即可。
+ * 云端服务抽象层（ICloudProvider）
  */
 export interface ICloudProvider {
   listFirmwares(boardId: string): Promise<FirmwareCatalogItem[]>;

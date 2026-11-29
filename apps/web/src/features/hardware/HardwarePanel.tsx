@@ -164,8 +164,16 @@ export function HardwarePanel({
                 const isCurrent = idx === 0 && isConnected && !isBootloader;
                 return (
                   <div key={fw.id} className={`fw-row${isCurrent ? ' current' : ''}`}>
-                    <span className="n" title={fw.name}>
+                    <span className="n" title={`${fw.name} (${fw.appId})`}>
                       <span>{fw.name}</span>
+                      <span className="chip" style={{ fontSize: 10.5, padding: '1px 6px' }}>
+                        {fw.appId}
+                      </span>
+                      {fw.channel && (
+                        <span className="chip" style={{ fontSize: 10.5, padding: '1px 6px' }}>
+                          {fw.channel}
+                        </span>
+                      )}
                       {isCurrent && <span className="fw-cur">当前</span>}
                     </span>
                     <span className="v">{fw.version}</span>
@@ -174,7 +182,7 @@ export function HardwarePanel({
                       onClick={() => onFirmwarePlaceholderClick(fw)}
                     >
                       <Download className="ic" style={{ width: 14, height: 14 }} />
-                      {isCurrent ? '重新烧录' : '烧录'}
+                      {isCurrent ? '重新烧录' : '在线烧录'}
                     </button>
                   </div>
                 );

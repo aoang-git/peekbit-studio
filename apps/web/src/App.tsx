@@ -1,23 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Moon, Search, Sun } from 'lucide-react';
+import { Box, LogOut, Moon, Search, ShieldCheck, Sun, User } from 'lucide-react';
 import {
   BoardRegistry,
+  computeSfntCrc32c,
   decodeSgpkV3,
   encodeSgpkV3,
+  FirmwareRegistry,
+  SFNT_TOTAL_BYTES,
   type BoardManifest,
   type SgpkSlotInput,
 } from '@peekbit/protocol';
 import { CommunityPanel } from '@/features/community/CommunityPanel';
 import { ResourceConsole } from '@/features/console/ResourceConsole';
 import { HardwarePanel } from '@/features/hardware/HardwarePanel';
+import { AdminConsoleModal } from '@/features/modals/AdminConsoleModal';
+import { AuthModal } from '@/features/modals/AuthModal';
 import {
   DownloadsModal,
   FontTunerModal,
   ShareModal,
   SlotEditorModal,
+  type PublishCommunityPayload,
 } from '@/features/modals/WorkbenchModals';
+import { httpCloudProvider } from '@/services/cloud/httpProvider';
 import { mockCloudProvider } from '@/services/cloud/mockProvider';
 import type {
+  CloudUser,
   CommunityPlaceholderItem,
   FirmwareCatalogItem,
 } from '@/services/cloud/types';
@@ -95,6 +103,10 @@ export function App() {
 
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [currentUser, setCurrentUser] = useState<CloudUser | null>(null);
+  const [isCloudOffline, setIsCloudOffline] = useState(false);
   const [editingSlotIdx, setEditingSlotIdx] = useState<number | null>(null);
   const [editingFontIdx, setEditingFontIdx] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -110,15 +122,35 @@ export function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   };
 
+  const refreshCommunity = async () => {
+    try {
+      const items = await httpCloudProvider.listCommunityItems();
+      setCommunityItems(items);
+      setIsCloudOffline(false);
+    } catch {
+      const fallback = await mockCloudProvider.listCommunityItems();
+      setCommunityItems(fallback);
+      setIsCloudOffline(true);
+    }
+  };
+
+  const refreshFirmwares = async (boardId: string) => {
+    const items = await httpCloudProvider.listFirmwares(boardId);
+    setFirmwares(items);
+  };
+
   // 每秒走时
   useEffect(() => {
     const id = window.setInterval(() => setTimeText(formatNowHhmmss()), 1000);
     return () => window.clearInterval(id);
   }, []);
 
-  // 加载社区占位数据
+  // 初始化登录态与云端社区列表
   useEffect(() => {
-    void mockCloudProvider.listCommunityItems().then(setCommunityItems);
+    void httpCloudProvider.getCurrentUser().then((user) => {
+      setCurrentUser(user);
+      void refreshCommunity();
+    });
   }, []);
 
   // 选中板卡后拉取对应固件清单
@@ -127,7 +159,7 @@ export function App() {
       setFirmwares([]);
       return;
     }
-    void mockCloudProvider.listFirmwares(selectedBoard.boardId).then(setFirmwares);
+    void refreshFirmwares(selectedBoard.boardId);
   }, [selectedBoard]);
 
   // 快捷键：/ 聚焦搜索，Escape 关闭弹窗
@@ -136,6 +168,8 @@ export function App() {
       if (e.key === 'Escape') {
         setDownloadsOpen(false);
         setShareOpen(false);
+        setAuthOpen(false);
+        setAdminOpen(false);
         setEditingSlotIdx(null);
         setEditingFontIdx(null);
       }
@@ -384,6 +418,24 @@ export function App() {
     }
   };
 
+  const handleFlashOnlineFirmware = async (fw: FirmwareCatalogItem) => {
+    if (!fw.directDownloadPath && !fw.downloadUrl) {
+      showToast(`在线固件 ${fw.name} (${fw.version}) 尚未上传 .ufs2 包，管理员可在管理后台上传`);
+      return;
+    }
+    try {
+      showToast(`正在下载 ${fw.name} (${fw.version})…`);
+      const bytes = await httpCloudProvider.downloadFirmwareBytes(fw);
+      const fileName = `${fw.firmwareId ?? fw.id}-${fw.version}.ufs2`;
+      const file = new File([new Uint8Array(bytes)], fileName, {
+        type: 'application/octet-stream',
+      });
+      await handleFlashLocalUfs2(file);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '在线固件下载失败');
+    }
+  };
+
   /**
    * 统一「一键写入」：按 CRC32C 智能增量同步已修改的自定义字库、SGPK v3 媒体包与全部显示配置
    */
@@ -521,10 +573,213 @@ export function App() {
     }
   };
 
-  const handleLoadCommunityItem = (item: CommunityPlaceholderItem) => {
+  const handleToggleCommunityLike = async (item: CommunityPlaceholderItem) => {
+    if (!item.directPayloadPath) {
+      showToast('离线示例作品不支持云端点赞');
+      return;
+    }
+    if (!currentUser) {
+      setAuthOpen(true);
+      showToast('请先登录用户名后再点赞');
+      return;
+    }
+    try {
+      const res = await httpCloudProvider.toggleLike(item.id);
+      setCommunityItems((prev) =>
+        prev.map((it) =>
+          it.id === item.id
+            ? { ...it, likes: res.likesCount, likedByMe: res.liked }
+            : it,
+        ),
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '点赞失败');
+    }
+  };
+
+  const handleDeleteCommunityItem = async (item: CommunityPlaceholderItem) => {
+    try {
+      await httpCloudProvider.deleteCommunityItem(item.id);
+      setCommunityItems((prev) => prev.filter((it) => it.id !== item.id));
+      showToast(`已删除作品「${item.title}」`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '删除作品失败');
+    }
+  };
+
+  const handlePublishCommunity = async (payload: PublishCommunityPayload) => {
+    const board = selectedBoard ?? BoardRegistry.requireById('bar-279');
+    if (payload.type === 'font') {
+      const slot = fontSlots[payload.fontSlotIdx];
+      if (!slot?.sfntBytes || slot.sfntBytes.length !== SFNT_TOTAL_BYTES) {
+        showToast('所选自定义字库槽尚未制作或导入 5,740 B 字库');
+        throw new Error('缺少自定义字库');
+      }
+      await httpCloudProvider.publishCommunityBinary({
+        type: 'font',
+        title: payload.title,
+        desc: payload.desc,
+        boardScope: payload.boardScope,
+        appScope: payload.appScope,
+        bytes: slot.sfntBytes,
+        fileName: `${slot.name || 'font'}.sfnt`,
+        meta: { fontName: slot.name || payload.title },
+      });
+    } else if (payload.type === 'gif') {
+      const sgpkInputs: SgpkSlotInput[] = [];
+      mediaSlots.forEach((slot, idx) => {
+        if (slot.kind === 'sgpk' && slot.paletteRgb565 && slot.frames?.length) {
+          sgpkInputs.push({
+            slotIndex: idx,
+            fps: slot.fps ?? 0,
+            paletteRgb565: slot.paletteRgb565,
+            frames: slot.frames,
+          });
+        }
+      });
+      if (sgpkInputs.length === 0) {
+        showToast('当前工作台没有可上传的 SGPK v3 媒体槽位');
+        throw new Error('缺少媒体槽位');
+      }
+      const encoded = encodeSgpkV3(sgpkInputs);
+      await httpCloudProvider.publishCommunityBinary({
+        type: 'gif',
+        title: payload.title,
+        desc: payload.desc,
+        boardScope: payload.boardScope,
+        appScope: payload.appScope,
+        bytes: encoded.body,
+        fileName: 'media-pack.sgpk',
+      });
+    } else if (payload.type === 'theme') {
+      const pkg = buildPbThemeV1({
+        title: payload.title,
+        description: payload.desc,
+        author: currentUser?.username,
+        board,
+        firmwareId: device.state.handshake?.detectedFirmwareId,
+        config,
+        fontSlots,
+        mediaSlots,
+      });
+      const { facePack: _fp, fontPack: _f1, fontPack2: _f2, studioWorkspace: _sw, ...pureTheme } = pkg;
+      await httpCloudProvider.publishCommunityJson({
+        type: 'theme',
+        title: payload.title,
+        desc: payload.desc,
+        boardScope: payload.boardScope,
+        appScope: payload.appScope,
+        payload: pureTheme,
+      });
+    } else {
+      const pkg = buildPbThemeV1({
+        title: payload.title,
+        description: payload.desc,
+        author: currentUser?.username,
+        board,
+        firmwareId: device.state.handshake?.detectedFirmwareId,
+        config,
+        fontSlots,
+        mediaSlots,
+      });
+      await httpCloudProvider.publishCommunityJson({
+        type: 'pack',
+        title: payload.title,
+        desc: payload.desc,
+        boardScope: payload.boardScope,
+        appScope: payload.appScope,
+        payload: pkg,
+      });
+    }
+
+    await refreshCommunity();
+    showToast(`「${payload.title}」已发布到社区，上传即公开展示！`);
+  };
+
+  const handleLoadCommunityItem = async (item: CommunityPlaceholderItem) => {
     if (!selectedBoard) {
       const fallbackId = item.hw === 'mini-169' ? 'mini-169' : 'bar-279';
       setSelectedBoard(BoardRegistry.requireById(fallbackId));
+    }
+
+    if (item.directPayloadPath) {
+      try {
+        void httpCloudProvider
+          .recordDownload(item.id)
+          .then((r) =>
+            setCommunityItems((prev) =>
+              prev.map((it) =>
+                it.id === item.id ? { ...it, downloads: r.downloadsCount } : it,
+              ),
+            ),
+          )
+          .catch(() => {});
+
+        if (item.type === 'font') {
+          const bytes = await httpCloudProvider.fetchCommunityPayloadBytes(item);
+          if (bytes.length !== SFNT_TOTAL_BYTES) {
+            throw new Error(`字库字节长度异常：${bytes.length} B`);
+          }
+          const crc = computeSfntCrc32c(bytes);
+          const rendered = renderSfntToDataUrls(bytes);
+          await putCachedSfnt(crc, bytes);
+          const fontName = item.fontFamily || item.title;
+          setFontSlots((prev) =>
+            prev.map((s, idx) =>
+              idx === 2
+                ? {
+                    builtin: false,
+                    name: fontName,
+                    ff: `'Chakra Petch'`,
+                    sfntBytes: bytes,
+                    crc32c: crc,
+                    previewStripUrl: rendered.previewStripUrl,
+                    glyphUrls: rendered.glyphUrls,
+                  }
+                : s,
+            ),
+          );
+          setActiveFontSlot(2);
+          setConfig((prev) => ({ ...prev, skin: 2 }));
+          showToast(`已将字库「${item.title}」载入自定义槽 1，点「一键写入」可增量同步字库`);
+          return;
+        }
+
+        if (item.type === 'gif') {
+          const body = await httpCloudProvider.fetchCommunityPayloadBytes(item);
+          const decodedSlots = decodeSgpkV3(body);
+          const imported: MediaSlotItem[] = decodedSlots.map((s) => ({
+            kind: 'sgpk',
+            slotIndex: s.slotIndex,
+            name: `${item.title} #${s.slotIndex + 1}`,
+            fps: s.fps,
+            paletteRgb565: s.paletteRgb565,
+            frames: s.frames,
+            previewUrls: renderSgpkSlotToUrls(s),
+            encodedBytes: s.encodedBytes,
+            gif: s.frames.length > 1,
+          }));
+          setMediaSlots((prev) => [...prev, ...imported].slice(0, 32));
+          showToast(`已将「${item.title}」中的 ${imported.length} 个媒体槽追加到工作台，可增量写入`);
+          return;
+        }
+
+        const jsonText = await httpCloudProvider.fetchCommunityPayloadText(item);
+        const loaded = parsePbThemeV1(jsonText);
+        setConfig(loaded.config);
+        setActiveFontSlot(loaded.config.skin);
+        if (item.type === 'pack') {
+          if (loaded.fontSlots) setFontSlots(loaded.fontSlots);
+          if (loaded.mediaSlots) setMediaSlots(loaded.mediaSlots);
+          showToast(`已整包载入「${item.title}」，可自由微调后一键写入`);
+        } else {
+          showToast(`已套用主题「${item.title}」配置（保留你现有的字体与图片槽）`);
+        }
+        return;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '拉取云端资源失败');
+        return;
+      }
     }
 
     if (item.type === 'font' && item.fontFamily) {
@@ -690,12 +945,43 @@ export function App() {
           {theme === 'dark' ? <Sun className="ic" /> : <Moon className="ic" />}
         </button>
 
-        <div className="me">
-          <i className="ava" style={{ ['--h' as string]: 24 }}>
-            R
-          </i>
-          <span>renxi</span>
-        </div>
+        {currentUser?.role === 'admin' && (
+          <button
+            className="btn sm"
+            onClick={() => setAdminOpen(true)}
+            title="云端管理后台"
+          >
+            <ShieldCheck className="ic" />
+            管理后台
+          </button>
+        )}
+
+        {currentUser ? (
+          <div className="me" style={{ gap: 8 }}>
+            <i className="ava" style={{ ['--h' as string]: 24 }}>
+              {currentUser.username[0]?.toUpperCase() ?? 'U'}
+            </i>
+            <span>{currentUser.username}</span>
+            <button
+              className="btn xs ghost"
+              title="退出登录"
+              onClick={() => {
+                httpCloudProvider.logout();
+                setCurrentUser(null);
+                setAdminOpen(false);
+                void refreshCommunity();
+                showToast('已退出登录');
+              }}
+            >
+              <LogOut style={{ width: 12, height: 12 }} />
+            </button>
+          </div>
+        ) : (
+          <button className="btn sm" onClick={() => setAuthOpen(true)}>
+            <User className="ic" />
+            登录 / 注册
+          </button>
+        )}
       </header>
 
       {/* 主工作区 */}
@@ -712,16 +998,18 @@ export function App() {
           onCancelBootPort={() => device.cancelBootloaderPort()}
           onExitBootloader={() => void device.exitBootloaderToApp(selectedBoard ?? undefined)}
           onFlashLocalUfs2={(f) => void handleFlashLocalUfs2(f)}
-          onFirmwarePlaceholderClick={(fw) =>
-            showToast(`在线固件 ${fw.name} (${fw.version}) 下载源待接入，请先拖入本地 .ufs2 文件测试烧录`)
-          }
+          onFirmwarePlaceholderClick={(fw) => void handleFlashOnlineFirmware(fw)}
         />
 
         <CommunityPanel
           items={communityItems}
           selectedBoard={selectedBoard}
           searchQuery={searchQuery}
-          onLoadItemToWorkspace={handleLoadCommunityItem}
+          currentUser={currentUser}
+          isOfflineFallback={isCloudOffline}
+          onToggleLike={(item) => void handleToggleCommunityLike(item)}
+          onDeleteItem={(item) => void handleDeleteCommunityItem(item)}
+          onLoadItemToWorkspace={(item) => void handleLoadCommunityItem(item)}
         />
       </main>
 
@@ -769,17 +1057,48 @@ export function App() {
         <ShareModal
           open={shareOpen}
           board={selectedBoard}
+          firmwareAppId={
+            device.state.handshake?.detectedFirmwareId
+              ? FirmwareRegistry.getById(device.state.handshake.detectedFirmwareId)?.appId
+              : undefined
+          }
+          currentUser={currentUser}
           config={config}
           fontSlots={fontSlots}
           mediaSlots={mediaSlots}
           timeText={timeText}
           onClose={() => setShareOpen(false)}
           onDownloadLocal={(t, d) => handleSaveConfig(t, d)}
-          onPublishPlaceholder={(t) =>
-            showToast(`「${t}」社区发布接口待后端接入，已支持保存为本地 .pbtheme 包`)
-          }
+          onRequestLogin={() => {
+            setShareOpen(false);
+            setAuthOpen(true);
+            showToast('请先登录用户名后再发布到社区');
+          }}
+          onPublishCloud={handlePublishCommunity}
         />
       )}
+
+      <AuthModal
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        onAuthenticated={(user) => {
+          setCurrentUser(user);
+          void refreshCommunity();
+          showToast(`欢迎回来，${user.username}`);
+        }}
+      />
+
+      <AdminConsoleModal
+        open={adminOpen}
+        onClose={() => setAdminOpen(false)}
+        onChanged={() => {
+          void refreshCommunity();
+          if (selectedBoard) {
+            void refreshFirmwares(selectedBoard.boardId);
+          }
+        }}
+        onNotify={showToast}
+      />
 
       {selectedBoard && editingSlotIdx !== null && (
         <SlotEditorModal
