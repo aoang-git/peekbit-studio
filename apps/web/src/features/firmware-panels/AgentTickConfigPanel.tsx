@@ -52,6 +52,7 @@ export function AgentTickConfigPanel({
   const hasBrightness = (features & UFW1_FEATURES.PWM_BRIGHTNESS) !== 0;
   const hasFaceExt = (features & UFW1_FEATURES.FACE_EXT_DOMAIN1) !== 0;
   const hasAgentV2 = (features & UFW1_FEATURES.AGENT_GROUP_V2) !== 0;
+  const hasPersistTags = (features & UFW1_FEATURES.PERSIST_TAGS) !== 0;
 
   const activeEl =
     selectedElement >= 0
@@ -353,6 +354,120 @@ export function AgentTickConfigPanel({
               </div>
             );
           })}
+
+          {hasPersistTags && (
+            <>
+              <div
+                className="muted"
+                style={{
+                  fontSize: 10.5,
+                  marginTop: 4,
+                  paddingTop: 5,
+                  borderTop: '1px dashed var(--line-2)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <span>离线自定义标签 (ASCII)</span>
+                <span className="mono">0x5D</span>
+              </div>
+              {config.persistTags.map((pt, slotIdx) => {
+                const checked = pt.enabled && config.homeTags.includes(pt.tagId);
+                return (
+                  <div
+                    key={pt.tagId}
+                    className="cfg-row"
+                    style={{ minHeight: 26, gap: 4 }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      title={
+                        checked
+                          ? '点击关闭此离线自定义标签'
+                          : '点击启用此离线自定义标签（上限 5 个底栏标签）'
+                      }
+                      onChange={(e) => {
+                        const nextEnabled = e.target.checked;
+                        onChangeConfig((prev) => {
+                          if (
+                            nextEnabled &&
+                            !prev.homeTags.includes(pt.tagId) &&
+                            prev.homeTags.length >= 5
+                          ) {
+                            return prev;
+                          }
+                          const nextHome = nextEnabled
+                            ? prev.homeTags.includes(pt.tagId)
+                              ? prev.homeTags
+                              : [...prev.homeTags, pt.tagId]
+                            : prev.homeTags.filter((id) => id !== pt.tagId);
+                          const nextPersist = prev.persistTags.map((item, idx) =>
+                            idx === slotIdx ? { ...item, enabled: nextEnabled } : item,
+                          ) as AppearanceConfig['persistTags'];
+                          return {
+                            ...prev,
+                            homeTags: nextHome,
+                            persistTags: nextPersist,
+                          };
+                        });
+                      }}
+                    />
+                    <input
+                      type="text"
+                      maxLength={40}
+                      placeholder={`自定义 ASCII #${slotIdx + 1}`}
+                      value={pt.text}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        height: 22,
+                        fontSize: 11,
+                        padding: '0 6px',
+                      }}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          persistTags: prev.persistTags.map((item, idx) =>
+                            idx === slotIdx ? { ...item, text: val } : item,
+                          ) as AppearanceConfig['persistTags'],
+                        }));
+                      }}
+                    />
+                    <input
+                      type="color"
+                      value={pt.bgHex}
+                      title="底色"
+                      onChange={(e) => {
+                        const hex = e.target.value;
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          persistTags: prev.persistTags.map((item, idx) =>
+                            idx === slotIdx ? { ...item, bgHex: hex } : item,
+                          ) as AppearanceConfig['persistTags'],
+                        }));
+                      }}
+                    />
+                    <input
+                      type="color"
+                      value={pt.fgHex}
+                      title="文字色"
+                      onChange={(e) => {
+                        const hex = e.target.value;
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          persistTags: prev.persistTags.map((item, idx) =>
+                            idx === slotIdx ? { ...item, fgHex: hex } : item,
+                          ) as AppearanceConfig['persistTags'],
+                        }));
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </>
+          )}
         </div>
       </div>
 

@@ -169,6 +169,7 @@ export function App() {
       tagColorProfile,
       brightness,
       faceExt,
+      persistTags,
     } = readback;
     if (
       !deviceSettings &&
@@ -176,7 +177,8 @@ export function App() {
       !clockStyle &&
       !tagColorProfile &&
       !brightness &&
-      !faceExt
+      !faceExt &&
+      !persistTags
     ) {
       return;
     }
@@ -241,6 +243,34 @@ export function App() {
         ? (Math.min(3, Math.max(0, faceExt.badgePos)) as 0 | 1 | 2 | 3)
         : prev.badgePos,
       startupBeep: faceExt ? faceExt.startupBeep : prev.startupBeep,
+      homeTags: persistTags
+        ? [
+            ...(persistTags.offlineLocalMask & 1 ? [1] : []),
+            ...(persistTags.offlineLocalMask & 2 ? [2] : []),
+            ...(persistTags.offlineLocalMask & 4 ? [3] : []),
+            ...persistTags.slots.filter((s) => s.enabled).map((s) => s.tagId),
+          ].slice(0, 5)
+        : prev.homeTags,
+      persistTags: persistTags
+        ? [
+            {
+              slotIndex: 0,
+              tagId: 14,
+              enabled: persistTags.slots[0].enabled,
+              bgHex: persistTags.slots[0].bgHex,
+              fgHex: persistTags.slots[0].fgHex,
+              text: persistTags.slots[0].text,
+            },
+            {
+              slotIndex: 1,
+              tagId: 15,
+              enabled: persistTags.slots[1].enabled,
+              bgHex: persistTags.slots[1].bgHex,
+              fgHex: persistTags.slots[1].fgHex,
+              text: persistTags.slots[1].text,
+            },
+          ]
+        : prev.persistTags,
     }));
 
     // 同时探测并回读 SFNT v2 双槽字库（命中 IndexedDB CRC 缓存时秒开）
@@ -440,6 +470,16 @@ export function App() {
         badgeVisible: config.badgeVisible,
         badgePos: config.badgePos,
         startupBeep: config.startupBeep,
+        offlineLocalMask:
+          (config.homeTags.includes(1) ? 1 : 0) |
+          (config.homeTags.includes(2) ? 2 : 0) |
+          (config.homeTags.includes(3) ? 4 : 0),
+        persistTags: config.persistTags.map((pt) => ({
+          enabled: pt.enabled && config.homeTags.includes(pt.tagId),
+          bgHex: pt.bgHex,
+          fgHex: pt.fgHex,
+          text: pt.text,
+        })),
       });
       updatedParts.push('显示配置');
 
@@ -713,6 +753,8 @@ export function App() {
           onPreviewAgentOnDevice={() => void handlePreviewAgentOnDevice()}
           onClearAgentOnDevice={() => void handleClearAgentOnDevice()}
           onFactoryReset={() => void handleFactoryReset()}
+          onPlayBuzzer={(r, s) => device.playBuzzer(r, s)}
+          onStopBuzzer={() => device.stopBuzzer()}
         />
       )}
 

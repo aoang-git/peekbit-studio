@@ -1,6 +1,7 @@
 import { BoardRegistry } from './boards/registry';
 import type { BoardManifest } from './boards/types';
 import {
+  buildBuzzerPlayPayload,
   buildHelloPayload,
   buildSetBrightnessPayload,
   buildSetBrightnessPreviewPayload,
@@ -10,6 +11,7 @@ import {
   buildSetDeviceSettingsPayload,
   buildSetFaceExtPayload,
   buildSetHomePayload,
+  buildSetPersistTagPayload,
   buildSetTagColorProfilePayload,
   buildSetTimePayload,
   buildStatusClearPayload,
@@ -23,10 +25,12 @@ import {
   parseGetClockStyleResponse,
   parseGetDeviceSettingsResponse,
   parseGetFaceExtResponse,
+  parseGetPersistTagsResponse,
   parseGetTagColorProfileResponse,
   parseHelloResponse,
   parseUfs2InfoResponse,
   type BrightnessConfig,
+  type BuzzerStepInput,
   type ClockColorMode,
   type ClockColorProfileData,
   type ClockStyleConfig,
@@ -34,6 +38,7 @@ import {
   type DeviceSettingsData,
   type FaceExtConfig,
   type HelloInfo,
+  type PersistTagsData,
   type TagColorProfileData,
   type Ufs2DeviceInfo,
 } from './commands';
@@ -107,6 +112,7 @@ export interface DeviceReadbackConfig {
   tagColorProfile: TagColorProfileData | null;
   brightness: BrightnessConfig | null;
   faceExt: FaceExtConfig | null;
+  persistTags: PersistTagsData | null;
 }
 
 export interface SyncAppearancePayload {
@@ -140,6 +146,14 @@ export interface SyncAppearancePayload {
   badgeVisible: boolean;
   badgePos: number;
   startupBeep: boolean;
+  // 0x5D SET_PERSIST_TAGS（Domain 1 schema 2 离线持久化自定义标签）
+  offlineLocalMask?: number;
+  persistTags?: Array<{
+    enabled: boolean;
+    bgHex: string;
+    fgHex: string;
+    text: string;
+  }>;
 }
 
 export interface AgentPreviewOptions {
@@ -264,7 +278,7 @@ export class PeekBitClient {
   /**
    * 一次回读全部真实持久化配置（0x37 + 0x3B + 0x50 + 0x52 + 0x54 + 0x58），按能力位与单命令容错。
    */
-  async readDeviceConfig(features = UFW1_FEATURES.ALL_V2): Promise<DeviceReadbackConfig> {
+  async readDeviceConfig(features: number = UFW1_FEATURES.ALL_V2): Promise<DeviceReadbackConfig> {
     const safeRead = async <T>(
       enabled: boolean,
       cmd: number,
@@ -309,6 +323,11 @@ export class PeekBitClient {
       UFW1_CMD.GET_FACE_EXT,
       parseGetFaceExtResponse,
     );
+    const persistTags = await safeRead(
+      (features & UFW1_FEATURES.PERSIST_TAGS) !== 0,
+      UFW1_CMD.GET_PERSIST_TAGS,
+      parseGetPersistTagsResponse,
+    );
 
     return {
       deviceSettings,
@@ -317,6 +336,7 @@ export class PeekBitClient {
       tagColorProfile,
       brightness,
       faceExt,
+      persistTags,
     };
   }
 
@@ -325,7 +345,7 @@ export class PeekBitClient {
    */
   async syncAppearance(
     config: SyncAppearancePayload,
-    features = UFW1_FEATURES.ALL_V2,
+    features: number = UFW1_FEATURES.ALL_V2,
   ): Promise<void> {
     await this.sendChecked(
       UFW1_CMD.SET_HOME,
@@ -419,7 +439,58 @@ export class PeekBitClient {
       );
     }
 
+    if (
+      (features & UFW1_FEATURES.PERSIST_TAGS) !== 0 &&
+      config.persistTags &&
+      config.persistTags.length >= 2
+    ) {
+      const localMask =
+        config.offlineLocalMask !== undefined
+          ? config.offlineLocalMask & 0x07
+          : ((config.homeTags.includes(1) ? 1 : 0) |
+              (config.homeTags.includes(2) ? 2 : 0) |
+              (config.homeTags.includes(3) ? 4 : 0));
+
+      for (let i = 0; i < 2; i++) {
+        const slot = config.persistTags[i];
+        await this.sendChecked(
+          UFW1_CMD.SET_PERSIST_TAGS,
+          buildSetPersistTagPayload({
+            slotIndex: i as 0 | 1,
+            enabled: slot.enabled,
+            bgRgb565: hexToRgb565(slot.bgHex),
+            fgRgb565: hexToRgb565(slot.fgHex),
+            offlineLocalMask: i === 0 ? localMask : 0xff,
+            text: slot.text,
+          }),
+          3000,
+        );
+      }
+    }
+
     await this.syncTime().catch(() => {});
+  }
+
+  /**
+   * 0x57 BUZZER_PLAY：向实机无源蜂鸣器下发音序/扫频并立即播放
+   */
+  async playBuzzer(repeat: number, steps: BuzzerStepInput[]): Promise<void> {
+    await this.sendChecked(
+      UFW1_CMD.BUZZER_PLAY,
+      buildBuzzerPlayPayload(repeat, steps),
+      2500,
+    );
+  }
+
+  /**
+   * 0x57 BUZZER_PLAY (count=0)：立即静音停止蜂鸣器
+   */
+  async stopBuzzer(): Promise<void> {
+    await this.sendChecked(
+      UFW1_CMD.BUZZER_PLAY,
+      buildBuzzerPlayPayload(1, []),
+      1500,
+    );
   }
 
   async previewAgentStatus(opts: AgentPreviewOptions = {}): Promise<void> {

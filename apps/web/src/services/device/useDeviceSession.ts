@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   LocalBridgeTransport,
   PeekBitClient,
+  UFW1_FEATURES,
   WebSerialTransport,
   probeLocalBridge,
   type AgentPreviewOptions,
   type BoardManifest,
+  type BuzzerStepInput,
   type DeviceReadbackConfig,
   type FlashProgress,
   type FontResourceInfo,
@@ -38,6 +40,7 @@ export function useDeviceSession() {
   const bootPortResolverRef = useRef<(() => void) | null>(null);
   const bootPortRejecterRef = useRef<((err: Error) => void) | null>(null);
   const transferBusyRef = useRef(false);
+  const capsFeaturesRef = useRef<number>(UFW1_FEATURES.ALL_V2);
 
   const [state, setState] = useState<DeviceSessionState>({
     status: 'disconnected',
@@ -89,6 +92,9 @@ export function useDeviceSession() {
 
       try {
         handshake = await client.handshake();
+        if (handshake.caps) {
+          capsFeaturesRef.current = handshake.caps.features;
+        }
         statusText = handshake.isBootloader
           ? `已连接 Bootloader 恢复态 · ${handshake.firmwareVersionText}`
           : `已连接 · ${meta.label} · ${handshake.firmwareVersionText}`;
@@ -327,7 +333,7 @@ export function useDeviceSession() {
     if (!clientRef.current || !transportRef.current?.isConnected) {
       throw new Error('当前未连接设备，请先在左侧选择设备并连接串口');
     }
-    await clientRef.current.syncAppearance(payload);
+    await clientRef.current.syncAppearance(payload, capsFeaturesRef.current);
   }, []);
 
   const previewBrightness = useCallback(async (percent: number) => {
@@ -344,7 +350,19 @@ export function useDeviceSession() {
 
   const readDeviceConfig = useCallback(async (): Promise<DeviceReadbackConfig | null> => {
     if (!clientRef.current || !transportRef.current?.isConnected) return null;
-    return clientRef.current.readDeviceConfig();
+    return clientRef.current.readDeviceConfig(capsFeaturesRef.current);
+  }, []);
+
+  const playBuzzer = useCallback(async (repeat: number, steps: BuzzerStepInput[]) => {
+    if (!clientRef.current || !transportRef.current?.isConnected) {
+      throw new Error('当前未连接设备，无法在实机蜂鸣器试播');
+    }
+    await clientRef.current.playBuzzer(repeat, steps);
+  }, []);
+
+  const stopBuzzer = useCallback(async () => {
+    if (!clientRef.current || !transportRef.current?.isConnected) return;
+    await clientRef.current.stopBuzzer().catch(() => {});
   }, []);
 
   const previewAgentStatus = useCallback(async (opts?: AgentPreviewOptions) => {
@@ -481,6 +499,8 @@ export function useDeviceSession() {
     previewBrightness,
     syncTime,
     readDeviceConfig,
+    playBuzzer,
+    stopBuzzer,
     previewAgentStatus,
     clearAgentStatus,
     factoryReset,

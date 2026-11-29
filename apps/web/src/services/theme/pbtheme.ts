@@ -44,6 +44,7 @@ export interface PbThemeV1Package {
   tags: {
     homeTags: number[];
     tagColors: AppearanceConfig['tagColors'];
+    persistTags?: AppearanceConfig['persistTags'];
   };
   faceAppearance: {
     faceFgHex: string;
@@ -125,6 +126,7 @@ export function buildPbThemeV1(params: {
     tags: {
       homeTags: config.homeTags,
       tagColors: config.tagColors,
+      persistTags: config.persistTags,
     },
     faceAppearance: {
       faceFgHex: config.faceFgHex,
@@ -221,6 +223,10 @@ export function parsePbThemeV1(rawText: string): {
       Array.isArray(pkg.tags?.tagColors) && pkg.tags.tagColors.length === 8
         ? pkg.tags.tagColors
         : base.tagColors,
+    persistTags:
+      Array.isArray(pkg.tags?.persistTags) && pkg.tags.persistTags.length === 2
+        ? pkg.tags.persistTags
+        : base.persistTags,
     faceFgHex: pkg.faceAppearance?.faceFgHex ?? base.faceFgHex,
     faceEyeHex: pkg.faceAppearance?.faceEyeHex ?? base.faceEyeHex,
     faceBadgeHex: pkg.faceAppearance?.faceBadgeHex ?? base.faceBadgeHex,

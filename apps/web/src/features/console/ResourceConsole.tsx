@@ -1,7 +1,9 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type WheelEvent } from 'react';
 import {
+  ChevronDown,
   ChevronUp,
   Download,
+  FlaskConical,
   FolderOpen,
   Image as ImageIcon,
   Pencil,
@@ -16,11 +18,13 @@ import {
   SGPK_BODY_MAX_BYTES,
   UFW1_FEATURES,
   type BoardManifest,
+  type BuzzerStepInput,
 } from '@peekbit/protocol';
 import { DeviceCase } from '@/components/DeviceCase';
 import { PixelSprite } from '@/components/PixelSprite';
 import { ScreenPreview } from '@/components/ScreenPreview';
 import { FirmwarePanelRegistry } from '@/features/firmware-panels/registry';
+import { BuzzerLabCard } from '@/features/sound-lab/BuzzerLabCard';
 import type {
   AppearanceConfig,
   FontSlotItem,
@@ -54,6 +58,8 @@ interface ResourceConsoleProps {
   onPreviewAgentOnDevice: () => void;
   onClearAgentOnDevice: () => void;
   onFactoryReset: () => void;
+  onPlayBuzzer: (repeat: number, steps: BuzzerStepInput[]) => Promise<void>;
+  onStopBuzzer: () => Promise<void>;
 }
 
 const PREVIEW_TABS: Array<{ id: PreviewScreenMode; label: string }> = [
@@ -88,18 +94,58 @@ export function ResourceConsole({
   onPreviewAgentOnDevice,
   onClearAgentOnDevice,
   onFactoryReset,
+  onPlayBuzzer,
+  onStopBuzzer,
 }: ResourceConsoleProps) {
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  // 三段式展开：0=底栏收起，1=常用可保存配置抽屉，2=全屏调试实验室（含不可保存测试工具）
+  const [drawerStage, setDrawerStage] = useState<0 | 1 | 2>(0);
   const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const slotsRef = useRef<HTMLDivElement | null>(null);
+  const moreWrapRef = useRef<HTMLDivElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const drawerOpen = drawerStage >= 1;
+  const drawerFull = drawerStage === 2;
 
   const uiMeta = BoardRegistry.getUiMeta(board);
   const registered = FirmwarePanelRegistry.resolve(firmwareId, board.boardId);
   const activeFeatures =
     features ?? registered?.binding.defaultFeatures ?? UFW1_FEATURES.ALL_V2;
   const BoundConfigPanel = registered?.ConfigPanel ?? null;
+  const hasBuzzer = (activeFeatures & UFW1_FEATURES.BUZZER) !== 0;
+
+  // 在第二层级向下滚动到底时，自动平滑进入第三层级全屏调试面板；在第三层级顶继续上滑则退回第二层级
+  const handleMoreWheel = (e: WheelEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target) {
+      let cur: HTMLElement | null = target;
+      while (cur && cur !== moreWrapRef.current) {
+        const overflowY = window.getComputedStyle(cur).overflowY;
+        const scrollable =
+          (overflowY === 'auto' || overflowY === 'scroll') &&
+          cur.scrollHeight > cur.clientHeight + 2;
+        if (scrollable) {
+          const atBottom = cur.scrollTop + cur.clientHeight >= cur.scrollHeight - 2;
+          const atTop = cur.scrollTop <= 2;
+          if ((e.deltaY > 0 && !atBottom) || (e.deltaY < 0 && !atTop)) {
+            return;
+          }
+        }
+        cur = cur.parentElement;
+      }
+    }
+
+    if (drawerStage === 1 && e.deltaY > 18) {
+      setDrawerStage(2);
+    } else if (
+      drawerStage === 2 &&
+      e.deltaY < -24 &&
+      (moreWrapRef.current?.scrollTop ?? 0) <= 0
+    ) {
+      setDrawerStage(1);
+    }
+  };
 
   const hmText = `${timeText.slice(0, 2)}:${timeText.slice(2, 4)}`;
   const sgpkSlots = mediaSlots.filter((s) => s.kind === 'sgpk');
@@ -108,7 +154,9 @@ export function ResourceConsole({
   const usagePct = Math.min(100, Math.round((totalMediaBytes / SGPK_BODY_MAX_BYTES) * 100));
 
   return (
-    <section className={`console${drawerOpen ? ' open' : ''}`}>
+    <section
+      className={`console${drawerOpen ? ' open' : ''}${drawerFull ? ' full' : ''}`}
+    >
       <div className="con-bar">
         <div className="con-rail">
           <span className="eyebrow">03</span>
@@ -378,11 +426,11 @@ export function ResourceConsole({
           <div style={{ display: 'flex', gap: 6 }}>
             <button
               className="btn sm"
-              onClick={() => setDrawerOpen((v) => !v)}
+              onClick={() => setDrawerStage((s) => (s === 0 ? 1 : 0))}
               style={{ flex: 1 }}
             >
               <SlidersHorizontal style={{ width: 13, height: 13 }} />
-              更多配置
+              {drawerFull ? '收起面板' : '更多配置'}
               <ChevronUp
                 style={{
                   width: 13,
@@ -439,9 +487,13 @@ export function ResourceConsole({
         </div>
       </div>
 
-      {/* 按当前固件动态挂载专属配置面板 */}
+      {/* 第二层级（常用配置）+ 第三层级（全屏调试与实时测试面板） */}
       <div className="con-more">
-        <div className="con-more-wrap">
+        <div
+          ref={moreWrapRef}
+          className="con-more-wrap"
+          onWheel={handleMoreWheel}
+        >
           {BoundConfigPanel ? (
             <BoundConfigPanel
               features={activeFeatures}
@@ -455,6 +507,76 @@ export function ResourceConsole({
           ) : (
             <div style={{ padding: 20, textAlign: 'center' }} className="muted">
               当前硬件暂未绑定专属固件配置面板
+            </div>
+          )}
+
+          {drawerStage === 1 && (
+            <div
+              className="con-stage-bar"
+              role="button"
+              tabIndex={0}
+              onClick={() => setDrawerStage(2)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') setDrawerStage(2);
+              }}
+            >
+              <ChevronDown style={{ width: 14, height: 14 }} />
+              <span>向下滚动或点击展开全屏调试面板（蜂鸣器调音台 / 实时测试，不写 Flash）</span>
+            </div>
+          )}
+
+          {drawerFull && (
+            <div className="con-lab">
+              <div className="con-lab-head">
+                <h4>
+                  <FlaskConical style={{ width: 14, height: 14, color: 'var(--accent)' }} />
+                  实时调试与测试面板
+                </h4>
+                <span className="muted" style={{ fontSize: 11.5 }}>
+                  此区域仅用于联机测试验证，不会持久化写入设备 Flash
+                </span>
+                <button
+                  type="button"
+                  className="btn xs ghost"
+                  style={{ marginLeft: 'auto' }}
+                  onClick={() => setDrawerStage(1)}
+                >
+                  <ChevronUp style={{ width: 12, height: 12 }} />
+                  退回常用配置
+                </button>
+              </div>
+
+              <div className="con-lab-grid">
+                {hasBuzzer && (
+                  <BuzzerLabCard
+                    isConnected={isConnected}
+                    onPlayOnDevice={onPlayBuzzer}
+                    onStopOnDevice={onStopBuzzer}
+                  />
+                )}
+
+                {/* 预留第三层级扩展槽：后续可继续接入 0x33 在线临时标签、0x23/0x26 设备诊断等测试工具 */}
+                <div
+                  className="cfg"
+                  style={{
+                    borderStyle: 'dashed',
+                    background: 'transparent',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    textAlign: 'center',
+                    gap: 6,
+                    minHeight: 180,
+                  }}
+                >
+                  <FlaskConical style={{ width: 20, height: 20, opacity: 0.45 }} />
+                  <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-2)' }}>
+                    扩展调试工具槽（预留）
+                  </div>
+                  <div className="muted" style={{ fontSize: 11.5, maxWidth: 300, lineHeight: 1.55 }}>
+                    后续新增的联机测试项（如 0x33 临时标签、0x23/0x26 刷屏与诊断监测等不落盘功能）将统一扩展在此层级。
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </div>

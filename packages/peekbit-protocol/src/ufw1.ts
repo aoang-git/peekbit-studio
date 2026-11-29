@@ -66,6 +66,8 @@ export const UFW1_CMD = {
   GET_FACE_EXT: 0x58,
   SET_FACE_EXT: 0x59,
   FACTORY_RESET: 0x5a,
+  GET_PERSIST_TAGS: 0x5c,
+  SET_PERSIST_TAGS: 0x5d,
 
   // Agent Group v2
   STATUS_SET: 0x60,

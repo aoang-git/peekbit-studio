@@ -293,6 +293,15 @@ export function ScreenPreview({
       .map((id) => {
         const custom = config?.tagColors.find((x) => x.id === id);
         if (custom) return custom;
+        const persist = config?.persistTags?.find((x) => x.tagId === id);
+        if (persist) {
+          return {
+            id: persist.tagId,
+            sample: persist.text.trim() || `TAG${persist.slotIndex + 1}`,
+            bgHex: persist.bgHex,
+            fgHex: persist.fgHex,
+          };
+        }
         const f = BUILTIN_TAGS_FACTORY.find((x) => x.id === id);
         return f
           ? { id: f.id, sample: f.sample, bgHex: f.bgHex, fgHex: f.fgHex }

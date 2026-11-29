@@ -1982,17 +1982,89 @@ textarea:focus {
   grid-template-rows: 1fr;
 }
 
+.console.full {
+  position: fixed;
+  inset: 74px 20px 14px 20px;
+  margin: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+}
+
+.console.full .con-bar {
+  flex: none;
+}
+
+.console.full .con-more {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .con-more-wrap {
   overflow: hidden;
   min-height: 0;
+}
+
+.console.full .con-more-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .con-more-in {
   display: grid;
   grid-template-columns: 1.25fr 1fr 1fr 1fr 1fr;
   gap: 12px;
-  padding: 16px 18px 18px;
+  padding: 16px 18px 14px;
   border-top: 1px dashed var(--line-2);
+}
+
+.con-stage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 18px 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.15s;
+}
+
+.con-stage-bar:hover {
+  color: var(--accent);
+}
+
+.con-lab {
+  padding: 14px 18px 20px;
+  border-top: 1px dashed var(--line-2);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.con-lab-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.con-lab-head h4 {
+  font-size: 13px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.con-lab-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 12px;
 }
 
 .cfg {

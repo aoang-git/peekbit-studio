@@ -20,6 +20,15 @@ export interface BuiltinTagItem {
   fgHex: string;
 }
 
+export interface PersistTagItem {
+  slotIndex: 0 | 1;
+  tagId: 14 | 15;
+  enabled: boolean;
+  bgHex: string;
+  fgHex: string;
+  text: string;
+}
+
 export interface AgentStatusVisual {
   statusTitle: string;
   sourceLabel: string;
@@ -54,9 +63,10 @@ export interface AppearanceConfig {
   cardEnabled: boolean;
   cardBgHex: string;
 
-  // 0x32 主页启用标签（1..8 中最多选 5 个）+ 0x52 / 0x53 底部 8 标签配色
+  // 0x32 主页启用标签（1..8 与 14..15 中最多选 5 个）+ 0x52 / 0x53 底部 8 标签配色 + 0x5C / 0x5D 离线持久标签
   homeTags: number[];
   tagColors: BuiltinTagItem[];
+  persistTags: [PersistTagItem, PersistTagItem];
 
   // 0x54 / 0x55 / 0x56 PWM 亮度与夜间整点降亮
   defaultBrightness: number; // 1..100
@@ -172,6 +182,10 @@ export function buildDefaultAppearance(now: Date = new Date()): AppearanceConfig
       bgHex: t.bgHex,
       fgHex: t.fgHex,
     })),
+    persistTags: [
+      { slotIndex: 0, tagId: 14, enabled: false, bgHex: '#425963', fgHex: '#ffffff', text: '' },
+      { slotIndex: 1, tagId: 15, enabled: false, bgHex: '#425963', fgHex: '#ffffff', text: '' },
+    ],
 
     defaultBrightness: 100,
     nightBrightness: 20,

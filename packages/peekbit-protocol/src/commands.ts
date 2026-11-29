@@ -765,3 +765,213 @@ export function buildStatusClearPayload(
   view.setUint8(8, reason & 0xff);
   return buf;
 }
+
+export const PERSIST_TAG_COUNT = 2;
+export const PERSIST_TAG_TEXT_MAX = 40;
+export const PERSIST_TAG_ID_START = 14; // 14 = 持久槽 1, 15 = 持久槽 2
+
+export interface PersistTagSlotData {
+  slotIndex: 0 | 1;
+  tagId: 14 | 15;
+  enabled: boolean;
+  bgRgb565: number;
+  fgRgb565: number;
+  bgHex: string;
+  fgHex: string;
+  text: string;
+}
+
+export interface PersistTagsData {
+  schema: number;
+  storageStatus: number;
+  generation: number;
+  offlineLocalMask: number; // bit 0=日期(1), bit 1=星期(2), bit 2=农历(3)
+  slots: [PersistTagSlotData, PersistTagSlotData];
+}
+
+/** 过滤为固件允许的可打印 ASCII（0x20..0x7E），最多 40 字节 */
+export function sanitizePersistTagAscii(input: string): string {
+  let out = '';
+  for (let i = 0; i < input.length && out.length < PERSIST_TAG_TEXT_MAX; i++) {
+    const code = input.charCodeAt(i);
+    if (code >= 0x20 && code <= 0x7e) {
+      out += input[i];
+    }
+  }
+  return out;
+}
+
+/** 0x5C GET_PERSIST_TAGS（102 B） */
+export function parseGetPersistTagsResponse(data: Uint8Array): PersistTagsData {
+  if (data.length < 102) {
+    throw new Error(`GET_PERSIST_TAGS 响应长度不足：${data.length} B（期望 102 B）`);
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const decoder = new TextDecoder('ascii');
+  const slots: PersistTagSlotData[] = [];
+
+  for (let i = 0; i < PERSIST_TAG_COUNT; i++) {
+    const base = 8 + i * 47;
+    const enabled = view.getUint8(base) !== 0;
+    const bgRgb565 = view.getUint16(base + 1, true);
+    const fgRgb565 = view.getUint16(base + 3, true);
+    const textLen = Math.min(PERSIST_TAG_TEXT_MAX, view.getUint8(base + 5));
+    const text =
+      textLen > 0 ? decoder.decode(data.subarray(base + 6, base + 6 + textLen)) : '';
+    slots.push({
+      slotIndex: i as 0 | 1,
+      tagId: (PERSIST_TAG_ID_START + i) as 14 | 15,
+      enabled,
+      bgRgb565,
+      fgRgb565,
+      bgHex: rgb565ToHex(bgRgb565),
+      fgHex: rgb565ToHex(fgRgb565),
+      text,
+    });
+  }
+
+  return {
+    schema: view.getUint8(0),
+    storageStatus: view.getUint8(1),
+    generation: view.getUint32(2, true),
+    offlineLocalMask: view.getUint8(6) & 0x07,
+    slots: [slots[0], slots[1]],
+  };
+}
+
+/** 0x5D SET_PERSIST_TAGS（9 + text_len B） */
+export function buildSetPersistTagPayload(params: {
+  slotIndex: 0 | 1 | 0xff;
+  enabled?: boolean;
+  bgRgb565?: number;
+  fgRgb565?: number;
+  offlineLocalMask?: number; // 0..7，或 0xFF 保持不变
+  text?: string;
+}): Uint8Array {
+  const cleanText =
+    params.slotIndex === 0xff ? '' : sanitizePersistTagAscii(params.text ?? '');
+  const textBytes = new TextEncoder().encode(cleanText);
+  const buf = new Uint8Array(9 + textBytes.length);
+  const view = new DataView(buf.buffer);
+  view.setUint8(0, 1); // wire schema 1
+  view.setUint8(1, params.slotIndex & 0xff);
+  view.setUint8(2, params.enabled ? 1 : 0);
+  view.setUint16(3, (params.bgRgb565 ?? 0x42cc) & 0xffff, true);
+  view.setUint16(5, (params.fgRgb565 ?? 0xffff) & 0xffff, true);
+  view.setUint8(
+    7,
+    params.offlineLocalMask === undefined ? 0xff : params.offlineLocalMask & 0xff,
+  );
+  view.setUint8(8, textBytes.length & 0xff);
+  if (textBytes.length > 0) {
+    buf.set(textBytes, 9);
+  }
+  return buf;
+}
+
+export interface BuzzerStepInput {
+  /** 起始频率 Hz（0 表示静音休止符，有效发声 20..20000） */
+  startHz: number;
+  /** 结束频率 Hz（与 startHz 不同时呈线性扫频） */
+  endHz: number;
+  /** PWM 占空比千分比（0..500，常用 200..500） */
+  dutyPermille: number;
+  /** 单步持续毫秒数（10..5000） */
+  durationMs: number;
+}
+
+export interface BuzzerPreset {
+  id: string;
+  name: string;
+  repeat: number;
+  steps: BuzzerStepInput[];
+}
+
+export const BUZZER_PRESETS: readonly BuzzerPreset[] = [
+  {
+    id: 'boot',
+    name: '开机提示音',
+    repeat: 1,
+    steps: [
+      { startHz: 880, endHz: 880, dutyPermille: 300, durationMs: 70 },
+      { startHz: 0, endHz: 0, dutyPermille: 0, durationMs: 25 },
+      { startHz: 1320, endHz: 1320, dutyPermille: 320, durationMs: 95 },
+    ],
+  },
+  {
+    id: 'done',
+    name: '任务完成',
+    repeat: 1,
+    steps: [
+      { startHz: 1046, endHz: 1046, dutyPermille: 280, durationMs: 75 },
+      { startHz: 1318, endHz: 1318, dutyPermille: 300, durationMs: 75 },
+      { startHz: 1568, endHz: 1568, dutyPermille: 320, durationMs: 140 },
+    ],
+  },
+  {
+    id: 'alert',
+    name: '告警双响',
+    repeat: 2,
+    steps: [
+      { startHz: 2200, endHz: 1600, dutyPermille: 420, durationMs: 110 },
+      { startHz: 0, endHz: 0, dutyPermille: 0, durationMs: 70 },
+    ],
+  },
+  {
+    id: 'bubble',
+    name: '气泡上升',
+    repeat: 1,
+    steps: [
+      { startHz: 420, endHz: 1280, dutyPermille: 320, durationMs: 120 },
+    ],
+  },
+  {
+    id: 'coin',
+    name: '像素金币',
+    repeat: 1,
+    steps: [
+      { startHz: 988, endHz: 988, dutyPermille: 300, durationMs: 75 },
+      { startHz: 1319, endHz: 1319, dutyPermille: 320, durationMs: 220 },
+    ],
+  },
+  {
+    id: 'error',
+    name: '错误低音',
+    repeat: 1,
+    steps: [
+      { startHz: 440, endHz: 260, dutyPermille: 360, durationMs: 180 },
+      { startHz: 0, endHz: 0, dutyPermille: 0, durationMs: 40 },
+      { startHz: 260, endHz: 180, dutyPermille: 360, durationMs: 220 },
+    ],
+  },
+];
+
+/** 0x57 BUZZER_PLAY（2 + 8 * count B；count=0 立即静音） */
+export function buildBuzzerPlayPayload(
+  repeat: number,
+  steps: BuzzerStepInput[],
+): Uint8Array {
+  const clampedRepeat = Math.max(1, Math.min(5, Math.round(repeat)));
+  const clampedSteps = steps.slice(0, 16);
+  const buf = new Uint8Array(2 + clampedSteps.length * 8);
+  const view = new DataView(buf.buffer);
+  view.setUint8(0, clampedRepeat);
+  view.setUint8(1, clampedSteps.length);
+  clampedSteps.forEach((step, idx) => {
+    const base = 2 + idx * 8;
+    const startHz =
+      step.startHz <= 0 ? 0 : Math.max(20, Math.min(20000, Math.round(step.startHz)));
+    const endHz =
+      step.endHz <= 0 ? 0 : Math.max(20, Math.min(20000, Math.round(step.endHz)));
+    const duty =
+      startHz === 0 && endHz === 0
+        ? 0
+        : Math.max(0, Math.min(500, Math.round(step.dutyPermille)));
+    const durationMs = Math.max(1, Math.min(15000, Math.round(step.durationMs)));
+    view.setUint16(base, startHz, true);
+    view.setUint16(base + 2, endHz, true);
+    view.setUint16(base + 4, duty, true);
+    view.setUint16(base + 6, durationMs, true);
+  });
+  return buf;
+}

@@ -18,7 +18,8 @@ export const UFW1_FEATURES = {
   SGPK3_SFNT2: 1 << 11,
   CUSTOM_SOURCE_LABEL: 1 << 12,
   AGENT_GROUP_V2: 1 << 13,
-  ALL_V2: 0x00003fff,
+  PERSIST_TAGS: 1 << 14,
+  ALL_V2: 0x00007fff,
 } as const;
 
 export interface FirmwarePanelBinding {
