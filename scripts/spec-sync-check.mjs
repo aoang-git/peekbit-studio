@@ -59,8 +59,24 @@ for (const file of specFiles) {
   }
 }
 
+const specVectorsPath = path.resolve(studioDir, '..', 'peekbit-spec', 'vectors', 'PROTOCOL_VECTORS.json');
+const localVectorsPath = path.join(studioDir, 'packages', 'peekbit-protocol', 'test', 'PROTOCOL_VECTORS.json');
+if (fs.existsSync(specVectorsPath)) {
+  if (!fs.existsSync(localVectorsPath)) {
+    console.error(`❌ 缺少本地黄金测试向量：${path.relative(studioDir, localVectorsPath)}`);
+    failed = true;
+  } else {
+    const specVectors = JSON.parse(fs.readFileSync(specVectorsPath, 'utf8'));
+    const localVectors = JSON.parse(fs.readFileSync(localVectorsPath, 'utf8'));
+    if (JSON.stringify(specVectors) !== JSON.stringify(localVectors)) {
+      console.error('❌ PROTOCOL_VECTORS.json 与 peekbit-spec/vectors/PROTOCOL_VECTORS.json 不一致，请同步更新。');
+      failed = true;
+    }
+  }
+}
+
 if (failed) {
   process.exit(1);
 }
 
-console.log(`✅ spec-sync-check 检查通过（已校验 ${specFiles.length} 份板卡清单与 peekbit-spec 一致）。`);
+console.log(`✅ spec-sync-check 检查通过（已校验 ${specFiles.length} 份板卡清单及黄金测试向量与 peekbit-spec 一致）。`);

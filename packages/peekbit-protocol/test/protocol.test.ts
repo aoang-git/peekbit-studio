@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import vectorsJson from '../../../../peekbit-spec/vectors/PROTOCOL_VECTORS.json';
+import vectorsJson from './PROTOCOL_VECTORS.json';
 import {
   BoardRegistry,
   UFW1_CMD,
