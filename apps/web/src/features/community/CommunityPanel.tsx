@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
-  Check,
-  Cpu,
   Download,
   Heart,
   Image as ImageIcon,
@@ -117,7 +115,9 @@ function AnimatedMediaThumb({
 }
 
 /**
- * 使用实际字体（SFNT v2 真实 1bpp 点阵或字体族）渲染纯黑背景时钟预览
+ * 使用实际字体（SFNT v2 真实 1bpp 点阵或字体族）渲染时钟预览：
+ * - 非紧凑（独立字体卡）：纯黑时钟舞台 + 0-9 全字形
+ * - 紧凑（主题卡内联方案 B）：轻量灰底条，不与顶部主屏抢视觉重心
  */
 function FontClockPreview({
   font,
@@ -129,8 +129,37 @@ function FontClockPreview({
   const hasGlyphs = Boolean(font.glyphUrls && font.glyphUrls.length === 10);
   const clockDigits = [0, 1, 4, 8];
 
+  if (compact) {
+    return (
+      <div className="cm-font-chip" title={font.name || '自定义字体'}>
+        <div className="cm-font-clock compact">
+          {hasGlyphs ? (
+            <>
+              <img src={font.glyphUrls![clockDigits[0]]} alt="0" className="cm-glyph" />
+              <img src={font.glyphUrls![clockDigits[1]]} alt="1" className="cm-glyph" />
+              <span className="cm-glyph-colon" aria-hidden="true">
+                <i />
+                <i />
+              </span>
+              <img src={font.glyphUrls![clockDigits[2]]} alt="4" className="cm-glyph" />
+              <img src={font.glyphUrls![clockDigits[3]]} alt="8" className="cm-glyph" />
+            </>
+          ) : (
+            <span
+              className="cm-font-css-inline"
+              style={{ fontFamily: font.fontFamily || "'Chakra Petch'" }}
+            >
+              01:48
+            </span>
+          )}
+        </div>
+        {font.name && <span className="cm-font-chip-name">{font.name}</span>}
+      </div>
+    );
+  }
+
   return (
-    <div className={`cm-font-stage${compact ? ' compact' : ''}`}>
+    <div className="cm-font-stage">
       <div className="cm-font-clock">
         {hasGlyphs ? (
           <>
@@ -156,30 +185,32 @@ function FontClockPreview({
         )}
       </div>
 
-      {!compact && (
-        <div className="cm-font-digits">
-          {hasGlyphs ? (
-            font.glyphUrls!.map((url, d) => (
-              <img key={d} src={url} alt={String(d)} className="cm-glyph-mini" />
-            ))
-          ) : (
-            <span
-              className="cm-font-css-digits"
-              style={{ fontFamily: font.fontFamily || "'Chakra Petch'" }}
-            >
-              0 1 2 3 4 5 6 7 8 9
-            </span>
-          )}
-        </div>
-      )}
-
-      {compact && font.name && <span className="cm-font-cap">{font.name}</span>}
+      <div className="cm-font-digits">
+        {hasGlyphs ? (
+          font.glyphUrls!.map((url, d) => (
+            <img key={d} src={url} alt={String(d)} className="cm-glyph-mini" />
+          ))
+        ) : (
+          <span
+            className="cm-font-css-digits"
+            style={{ fontFamily: font.fontFamily || "'Chakra Petch'" }}
+          >
+            0 1 2 3 4 5 6 7 8 9
+          </span>
+        )}
+      </div>
     </div>
   );
 }
 
+const CAROUSEL_MODES: Array<{ id: 'home' | 'face' | 'agent'; label: string }> = [
+  { id: 'home', label: '主时钟' },
+  { id: 'face', label: '带表情' },
+  { id: 'agent', label: 'Agent' },
+];
+
 /**
- * 与控制台一致的可切换 3 屏实时预览（一次显示 1 屏，下方分段切换 主时钟 / 带表情 / Agent）
+ * 3 屏自动轮播实时预览（主时钟 / 带表情 / Agent），底部 3 个指示点支持点击切换，悬停暂停轮播
  */
 function SwitchableScreenPreview({
   board,
@@ -190,9 +221,22 @@ function SwitchableScreenPreview({
   item: CommunityPlaceholderItem;
   resolved?: ResolvedCommunityPayload;
 }) {
-  const [activeMode, setActiveMode] = useState<'home' | 'face' | 'agent'>(
-    item.cfg?.mode ?? 'home',
+  const initialIdx = Math.max(
+    0,
+    CAROUSEL_MODES.findIndex((m) => m.id === (item.cfg?.mode ?? 'home')),
   );
+  const [slideIdx, setSlideIdx] = useState(initialIdx);
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    if (paused) return;
+    const timer = window.setInterval(() => {
+      setSlideIdx((prev) => (prev + 1) % CAROUSEL_MODES.length);
+    }, 3400);
+    return () => window.clearInterval(timer);
+  }, [paused]);
+
+  const activeMode = CAROUSEL_MODES[slideIdx].id;
   const cfg = resolved?.config;
   const timeText = item.cfg?.time ?? '014829';
 
@@ -233,15 +277,25 @@ function SwitchableScreenPreview({
       ? { ...(fallbackOverride ?? {}), av: featuredMedia.sprite }
       : fallbackOverride;
 
-  const modes: Array<{ id: 'home' | 'face' | 'agent'; label: string }> = [
-    { id: 'home', label: '主时钟' },
-    { id: 'face', label: '带表情' },
-    { id: 'agent', label: 'Agent' },
-  ];
-
   return (
-    <div className="cm-switch-prev">
-      <div className="cm-screen-row">
+    <div
+      className="cm-switch-prev"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+    >
+      <div
+        className="cm-screen-row clickable"
+        role="button"
+        tabIndex={0}
+        title={`当前：${CAROUSEL_MODES[slideIdx].label}（点击切换下一屏）`}
+        onClick={() => setSlideIdx((prev) => (prev + 1) % CAROUSEL_MODES.length)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setSlideIdx((prev) => (prev + 1) % CAROUSEL_MODES.length);
+          }
+        }}
+      >
         <ScreenPreview
           board={board}
           timeText={timeText}
@@ -252,20 +306,19 @@ function SwitchableScreenPreview({
           customFaceUrl={activeMode === 'home' ? undefined : animatedFaceUrl}
         />
       </div>
-      <div className="cm-screen-tabs">
-        <div className="seg" style={{ height: 22 }}>
-          {modes.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              className={activeMode === m.id ? 'active' : ''}
-              style={{ height: 20, padding: '0 9px', fontSize: 10.5 }}
-              onClick={() => setActiveMode(m.id)}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
+      <div className="cm-carousel-dots" role="tablist" aria-label="界面预览切换">
+        {CAROUSEL_MODES.map((m, idx) => (
+          <button
+            key={m.id}
+            type="button"
+            role="tab"
+            aria-selected={slideIdx === idx}
+            aria-label={m.label}
+            title={m.label}
+            className={`cm-dot${slideIdx === idx ? ' active' : ''}`}
+            onClick={() => setSlideIdx(idx)}
+          />
+        ))}
       </div>
     </div>
   );
@@ -407,9 +460,9 @@ export function CommunityPanel({
   }, [baseFiltered, payloads]);
 
   const hwLabel = (hw: CommunityHardwareTag) => {
-    if (hw === 'bar-279') return 'BAR 横条屏';
-    if (hw === 'mini-169') return '1.69″ 方屏';
-    return 'BAR + 1.69″';
+    if (hw === 'bar-279') return 'BAR';
+    if (hw === 'mini-169') return '1.69″';
+    return '双硬件';
   };
 
   const hwCss = (hw: CommunityHardwareTag) =>
@@ -593,74 +646,68 @@ export function CommunityPanel({
                       </div>
                     )}
 
-                    {/* 2. 中部：最多 2 个自定义字体（仅配置包包含字体时渲染） */}
-                    {isConfigItem && customFonts.length > 0 && (
-                      <div className="cm-section">
-                        <div className="cm-sec-hd">
-                          <Type style={{ width: 12, height: 12 }} />
-                          <span>自定义字体</span>
-                          <em>{customFonts.length} / 2</em>
-                        </div>
-                        <div
-                          className={`cm-fonts-row${customFonts.length === 1 ? ' single' : ''}`}
-                        >
-                          {customFonts.map((f) => (
-                            <FontClockPreview
-                              key={f.slotIndex}
-                              font={f}
-                              compact
-                            />
-                          ))}
-                        </div>
+                    {/* 2. 轻量资源直出区（方案 B）：无冗余标题栏，浅底字体条 + 紧凑媒体行 */}
+                    {isConfigItem && (customFonts.length > 0 || mediaItems.length > 0) && (
+                      <div className="cm-assets-strip">
+                        {customFonts.length > 0 && (
+                          <div className="cm-strip-row">
+                            <span className="cm-strip-ic" title="附带自定义字体">
+                              <Type style={{ width: 12, height: 12 }} />
+                            </span>
+                            <div
+                              className={`cm-fonts-inline${customFonts.length === 1 ? ' single' : ''}`}
+                            >
+                              {customFonts.map((f) => (
+                                <FontClockPreview
+                                  key={f.slotIndex}
+                                  font={f}
+                                  compact
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        {mediaItems.length > 0 && (
+                          <div className="cm-strip-row">
+                            <span className="cm-strip-ic" title={`附带 ${mediaItems.length} 个媒体槽`}>
+                              <ImageIcon style={{ width: 12, height: 12 }} />
+                            </span>
+                            <div className="cm-media-strip">
+                              {mediaItems.map((m, idx) => (
+                                <AnimatedMediaThumb
+                                  key={`${m.slotIndex}-${idx}`}
+                                  media={m}
+                                  size="tile"
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
-
-                    {/* 3. 下部：全部媒体资源（有多少显示多少，无则隐藏） */}
-                    {isConfigItem && mediaItems.length > 0 && (
-                      <div className="cm-section">
-                        <div className="cm-sec-hd">
-                          <ImageIcon style={{ width: 12, height: 12 }} />
-                          <span>媒体资源</span>
-                          <em>×{mediaItems.length}</em>
-                        </div>
-                        <div className="cm-media-grid">
-                          {mediaItems.map((m, idx) => (
-                            <AnimatedMediaThumb
-                              key={`${m.slotIndex}-${idx}`}
-                              media={m}
-                              size="tile"
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    <div className={`compat ${hwCss(item.hw)}`}>
-                      <Cpu style={{ width: 14, height: 14 }} />
-                      适用 <b>{hwLabel(item.hw)}</b>
-                      <span>{item.fwHint}</span>
-                    </div>
 
                     <div className="card-body">
-                      <h4>{item.title}</h4>
-                      {item.desc && <p className="desc">{item.desc}</p>}
+                      <div className="cm-title-row">
+                        <h4>{item.title}</h4>
+                        <span className={`cm-hw-pill ${hwCss(item.hw)}`}>
+                          {hwLabel(item.hw)}
+                        </span>
+                      </div>
+                      {item.desc && <p className="desc clamp-1" title={item.desc}>{item.desc}</p>}
 
                       {renderCardMeta(item, true)}
 
                       <div className="card-foot">
-                        {isCompat ? (
-                          <span className="fit ok">
-                            <Check style={{ width: 13, height: 13 }} />
-                            兼容你的设备
-                          </span>
-                        ) : (
+                        {!isCompat ? (
                           <span className="fit no">
-                            <AlertTriangle style={{ width: 13, height: 13 }} />
+                            <AlertTriangle style={{ width: 12, height: 12 }} />
                             与当前设备不同
                           </span>
-                        )}
+                        ) : item.fwHint ? (
+                          <span className="cm-fw-hint">{item.fwHint}</span>
+                        ) : null}
                         <button
-                          className={`btn ${isCompat ? 'primary ' : ''}sm`}
+                          className={`btn sm cm-act-btn${isCompat ? ' compat' : ''}`}
                           onClick={() => onLoadItemToWorkspace(item, resolved)}
                         >
                           {isConfigItem ? (
@@ -709,18 +756,14 @@ export function CommunityPanel({
                     <div className="card-body compact">
                       {renderCardMeta(item, false)}
                       <div className="card-foot">
-                        <span className={`fit ${isCompat ? 'ok' : 'no'}`}>
-                          {isCompat ? (
-                            <Check style={{ width: 12, height: 12 }} />
-                          ) : (
-                            <AlertTriangle style={{ width: 12, height: 12 }} />
-                          )}
+                        <span className={`fit ${isCompat ? 'muted' : 'no'}`}>
+                          {!isCompat && <AlertTriangle style={{ width: 12, height: 12 }} />}
                           {media.isGif
                             ? `${media.frames?.length ?? 1} 帧 GIF`
                             : '静态图片'}
                         </span>
                         <button
-                          className={`btn ${isCompat ? 'primary ' : ''}xs`}
+                          className={`btn xs cm-act-btn${isCompat ? ' compat' : ''}`}
                           onClick={() => onAppendCommunityMedia(item, media)}
                         >
                           <Plus style={{ width: 12, height: 12 }} />
@@ -755,16 +798,12 @@ export function CommunityPanel({
                     <div className="cm-font-title">{font.name || '自定义字库'}</div>
                     {renderCardMeta(item, false)}
                     <div className="card-foot">
-                      <span className={`fit ${isCompat ? 'ok' : 'no'}`}>
-                        {isCompat ? (
-                          <Check style={{ width: 12, height: 12 }} />
-                        ) : (
-                          <AlertTriangle style={{ width: 12, height: 12 }} />
-                        )}
+                      <span className={`fit ${isCompat ? 'muted' : 'no'}`}>
+                        {!isCompat && <AlertTriangle style={{ width: 12, height: 12 }} />}
                         SFNT v2
                       </span>
                       <button
-                        className={`btn ${isCompat ? 'primary ' : ''}xs`}
+                        className={`btn xs cm-act-btn${isCompat ? ' compat' : ''}`}
                         onClick={() => onAppendCommunityFont(item, font)}
                       >
                         <Plus style={{ width: 12, height: 12 }} />

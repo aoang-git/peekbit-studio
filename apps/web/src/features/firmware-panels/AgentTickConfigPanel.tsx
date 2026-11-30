@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Clock,
   Image as ImageIcon,
   ListVideo,
   Palette,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Settings,
   Shapes,
@@ -85,6 +87,24 @@ function formatBuiltinFaceLabel(key: string): string {
   return FACE_KEY_ZH[lower] ?? key;
 }
 
+function formatLocalDateTimeInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function parseLocalDateTimeInput(value: string): Date | null {
+  const m = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const second = m[6] ? Number(m[6]) : 0;
+  const parsed = new Date(year, month - 1, day, hour, minute, second);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 export interface FirmwareConfigPanelProps {
   features: number;
   config: AppearanceConfig;
@@ -94,6 +114,7 @@ export interface FirmwareConfigPanelProps {
   onChangeConfig: (updater: (prev: AppearanceConfig) => AppearanceConfig) => void;
   onPreviewBrightness: (percent: number) => void;
   onPlayFaceWireId: (wireId: number, label?: string) => void;
+  onSyncTime: (date?: Date) => Promise<void>;
   onFactoryReset: () => void;
 }
 
@@ -110,6 +131,7 @@ export function AgentTickConfigPanel({
   onChangeConfig,
   onPreviewBrightness,
   onPlayFaceWireId,
+  onSyncTime,
   onFactoryReset,
 }: FirmwareConfigPanelProps) {
   const [selectedElement, setSelectedElement] = useState<number>(-1); // -1 = 全部元素统一设置
@@ -117,6 +139,32 @@ export function AgentTickConfigPanel({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [plDragFrom, setPlDragFrom] = useState<number | null>(null);
   const [plDragOver, setPlDragOver] = useState<number | null>(null);
+  const [customTimeText, setCustomTimeText] = useState<string>(() =>
+    formatLocalDateTimeInput(new Date()),
+  );
+  const [syncingTime, setSyncingTime] = useState(false);
+
+  const handleSyncSystemTime = async () => {
+    setSyncingTime(true);
+    try {
+      const now = new Date();
+      setCustomTimeText(formatLocalDateTimeInput(now));
+      await onSyncTime();
+    } finally {
+      setSyncingTime(false);
+    }
+  };
+
+  const handleWriteCustomTime = async () => {
+    const parsed = parseLocalDateTimeInput(customTimeText);
+    if (!parsed) return;
+    setSyncingTime(true);
+    try {
+      await onSyncTime(parsed);
+    } finally {
+      setSyncingTime(false);
+    }
+  };
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -244,7 +292,7 @@ export function AgentTickConfigPanel({
         <h5>
           <Palette className="ic" />
           时钟配色与动画
-          <span className="muted">0x3C · 0x51</span>
+          <span className="muted">0x30 · 0x3C · 0x51</span>
         </h5>
 
         {/* 可点击演示时钟：直接点选对应位，或点「全部」统一设置 */}
@@ -402,6 +450,46 @@ export function AgentTickConfigPanel({
               </option>
             ))}
           </select>
+        </div>
+
+        {/* 设备校时（0x30 SET_TIME）：一键同步系统时间 / 自定义写入指定时间 */}
+        <div className="cfg-sep" />
+        <div className="cfg-row">
+          <span className="lb">设备校时</span>
+          <button
+            type="button"
+            className="btn xs ghost"
+            style={{ flex: 1, justifyContent: 'center', height: 26 }}
+            disabled={!isConnected || syncingTime}
+            title={isConnected ? '将当前电脑时间同步到设备 RTC（0x30）' : '请先连接设备'}
+            onClick={() => void handleSyncSystemTime()}
+          >
+            <RefreshCw style={{ width: 12, height: 12 }} />
+            {syncingTime ? '同步中...' : '同步系统时间'}
+          </button>
+        </div>
+        <div className="cfg-row">
+          <input
+            type="datetime-local"
+            step={1}
+            min="2000-01-01T00:00:00"
+            max="2099-12-31T23:59:59"
+            className="cfg-dt"
+            aria-label="自定义设备时间"
+            value={customTimeText}
+            onChange={(e) => setCustomTimeText(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn xs ghost"
+            style={{ height: 26, flexShrink: 0, padding: '0 8px' }}
+            disabled={!isConnected || syncingTime || !parseLocalDateTimeInput(customTimeText)}
+            title={isConnected ? '将自定义日期时间写入设备 RTC（0x30）' : '请先连接设备'}
+            onClick={() => void handleWriteCustomTime()}
+          >
+            <Clock style={{ width: 12, height: 12 }} />
+            写入
+          </button>
         </div>
       </div>
 

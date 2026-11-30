@@ -342,11 +342,11 @@ export function useDeviceSession() {
     await clientRef.current.previewBrightness(percent).catch(() => {});
   }, []);
 
-  const syncTime = useCallback(async () => {
+  const syncTime = useCallback(async (date?: Date) => {
     if (!clientRef.current || !transportRef.current?.isConnected) {
       throw new Error('当前未连接设备');
     }
-    await clientRef.current.syncTime(new Date());
+    await clientRef.current.syncTime(date ?? new Date());
   }, []);
 
   const readDeviceConfig = useCallback(async (): Promise<DeviceReadbackConfig | null> => {

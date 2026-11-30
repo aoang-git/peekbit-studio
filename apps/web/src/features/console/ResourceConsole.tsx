@@ -63,6 +63,7 @@ interface ResourceConsoleProps {
   onOpenShare: () => void;
   onPreviewAgentOnDevice: () => void;
   onClearAgentOnDevice: () => void;
+  onSyncTime: (date?: Date) => Promise<void>;
   onFactoryReset: () => void;
   onPlayBuzzer: (repeat: number, steps: BuzzerStepInput[]) => Promise<void>;
   onStopBuzzer: () => Promise<void>;
@@ -140,6 +141,7 @@ export function ResourceConsole({
   onOpenShare,
   onPreviewAgentOnDevice,
   onClearAgentOnDevice,
+  onSyncTime,
   onFactoryReset,
   onPlayBuzzer,
   onStopBuzzer,
@@ -550,6 +552,7 @@ export function ResourceConsole({
               onChangeConfig={onChangeConfig}
               onPreviewBrightness={onPreviewBrightness}
               onPlayFaceWireId={onPlayFaceWireId}
+              onSyncTime={onSyncTime}
               onFactoryReset={onFactoryReset}
             />
           ) : (

@@ -1187,6 +1187,22 @@ export function App() {
     }
   };
 
+  const handleSyncTime = async (customDate?: Date) => {
+    try {
+      const target = customDate ?? new Date();
+      await device.syncTime(target);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const formatted = `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())} ${pad(target.getHours())}:${pad(target.getMinutes())}:${pad(target.getSeconds())}`;
+      showToast(
+        customDate
+          ? `已写入自定义时间：${formatted}`
+          : `已同步当前系统时间：${formatted}`,
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '时间同步失败');
+    }
+  };
+
   const handleFactoryReset = async () => {
     try {
       await device.factoryReset();
@@ -1430,6 +1446,7 @@ export function App() {
           onOpenShare={() => setShareOpen(true)}
           onPreviewAgentOnDevice={() => void handlePreviewAgentOnDevice()}
           onClearAgentOnDevice={() => void handleClearAgentOnDevice()}
+          onSyncTime={handleSyncTime}
           onFactoryReset={() => void handleFactoryReset()}
           onPlayBuzzer={(r, s) => device.playBuzzer(r, s)}
           onStopBuzzer={() => device.stopBuzzer()}
