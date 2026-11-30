@@ -1,4 +1,4 @@
-import { useRef, useState, type WheelEvent } from 'react';
+import { useEffect, useRef, useState, type WheelEvent } from 'react';
 import {
   Bot,
   ChevronDown,
@@ -111,6 +111,29 @@ export function ResourceConsole({
   const slotsRef = useRef<HTMLDivElement | null>(null);
   const moreWrapRef = useRef<HTMLDivElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const consoleRef = useRef<HTMLElement | null>(null);
+  const [glowTracking, setGlowTracking] = useState(false);
+
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      const el = consoleRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+      el.style.setProperty('--con-glow-x', `${x.toFixed(1)}px`);
+      setGlowTracking(true);
+    };
+    const handlePointerLeave = () => {
+      setGlowTracking(false);
+    };
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    document.documentElement.addEventListener('mouseleave', handlePointerLeave);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      document.documentElement.removeEventListener('mouseleave', handlePointerLeave);
+    };
+  }, []);
 
   const drawerOpen = drawerStage >= 1;
   const drawerFull = drawerStage === 2;
@@ -163,8 +186,19 @@ export function ResourceConsole({
 
   return (
     <section
-      className={`console${drawerOpen ? ' open' : ''}${drawerFull ? ' full' : ''}`}
+      ref={consoleRef}
+      className={`console${drawerOpen ? ' open' : ''}${drawerFull ? ' full' : ''}${glowTracking ? ' tracking' : ''}`}
     >
+      <span className="con-top-glow" aria-hidden="true" />
+      <button
+        type="button"
+        className="con-handle"
+        title={drawerStage === 0 ? '展开更多配置' : drawerStage === 1 ? '收起配置抽屉' : '退出全屏回到常用配置'}
+        aria-label={drawerStage === 0 ? '展开更多配置' : '收起配置抽屉'}
+        onClick={() =>
+          setDrawerStage((prev) => (prev === 0 ? 1 : prev === 2 ? 1 : 0))
+        }
+      />
       <div className="con-bar">
         <div className="con-rail">
           <span className="eyebrow">03</span>
