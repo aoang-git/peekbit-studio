@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type WheelEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   ChevronDown,
@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Share2,
   SlidersHorizontal,
+  Type,
   Zap,
 } from 'lucide-react';
 import {
@@ -72,6 +73,45 @@ const PREVIEW_TABS: Array<{ id: PreviewScreenMode; label: string }> = [
   { id: 'face', label: '带表情' },
   { id: 'agent', label: 'Agent' },
 ];
+
+function AnimatedSlotImg({
+  urls,
+  fps,
+  alt,
+}: {
+  urls: string[];
+  fps?: number;
+  alt: string;
+}) {
+  const [idx, setIdx] = useState(0);
+  const count = urls.length;
+
+  useEffect(() => {
+    setIdx(0);
+    if (count <= 1) return;
+    const safeFps = Math.max(1, Math.min(20, fps || 8));
+    const timer = window.setInterval(() => {
+      setIdx((prev) => (prev + 1) % count);
+    }, Math.round(1000 / safeFps));
+    return () => window.clearInterval(timer);
+  }, [count, fps, urls]);
+
+  return (
+    <img
+      src={urls[idx % count]}
+      alt={alt}
+      draggable={false}
+      style={{
+        width: '100%',
+        height: '100%',
+        objectFit: 'contain',
+        imageRendering: 'pixelated',
+        borderRadius: 6,
+        display: 'block',
+      }}
+    />
+  );
+}
 
 export function ResourceConsole({
   board,
@@ -146,38 +186,6 @@ export function ResourceConsole({
   const hasBuzzer = (activeFeatures & UFW1_FEATURES.BUZZER) !== 0;
   const hasAgentV2 = (activeFeatures & UFW1_FEATURES.AGENT_GROUP_V2) !== 0;
 
-  // 在第二层级向下滚动到底时，自动平滑进入第三层级全屏调试面板；在第三层级顶继续上滑则退回第二层级
-  const handleMoreWheel = (e: WheelEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement | null;
-    if (target) {
-      let cur: HTMLElement | null = target;
-      while (cur && cur !== moreWrapRef.current) {
-        const overflowY = window.getComputedStyle(cur).overflowY;
-        const scrollable =
-          (overflowY === 'auto' || overflowY === 'scroll') &&
-          cur.scrollHeight > cur.clientHeight + 2;
-        if (scrollable) {
-          const atBottom = cur.scrollTop + cur.clientHeight >= cur.scrollHeight - 2;
-          const atTop = cur.scrollTop <= 2;
-          if ((e.deltaY > 0 && !atBottom) || (e.deltaY < 0 && !atTop)) {
-            return;
-          }
-        }
-        cur = cur.parentElement;
-      }
-    }
-
-    if (drawerStage === 1 && e.deltaY > 18) {
-      setDrawerStage(2);
-    } else if (
-      drawerStage === 2 &&
-      e.deltaY < -24 &&
-      (moreWrapRef.current?.scrollTop ?? 0) <= 0
-    ) {
-      setDrawerStage(1);
-    }
-  };
-
   const hmText = `${timeText.slice(0, 2)}:${timeText.slice(2, 4)}`;
   const sgpkSlots = mediaSlots.filter((s) => s.kind === 'sgpk');
   const totalMediaBytes = sgpkSlots.reduce((acc, s) => acc + (s.encodedBytes ?? 0), 0);
@@ -206,10 +214,7 @@ export function ResourceConsole({
         </div>
 
         {/* 1:1 仿真外壳预览 + 3 界面切换（主时钟 / 带表情 / Agent） */}
-        <div
-          className="con-dev"
-          style={{ flexDirection: 'column', gap: 6, padding: '6px 14px 6px 4px' }}
-        >
+        <div className="con-dev">
           <div className="con-prev">
             <DeviceCase board={board} caseColor={uiMeta.defaultCaseColor}>
               <ScreenPreview
@@ -239,6 +244,11 @@ export function ResourceConsole({
 
         {/* 4 槽字体（2 内置 + 2 SFNT v2 自定义） */}
         <div className="con-fonts">
+          <div className="con-sub">
+            <Type style={{ width: 14, height: 14 }} />
+            时钟字体
+            <em>2 内置 + 2 自定义</em>
+          </div>
           <div className="pair">
             {fontSlots.map((slot, idx) => {
               const active = idx === activeFontSlot;
@@ -323,18 +333,13 @@ export function ResourceConsole({
             图片 / GIF 槽位
             <em>{mediaSlots.length} / 32</em>
             {totalMediaFrames > 0 && <em>· {totalMediaFrames}/255 帧</em>}
-            {registered && (
-              <span className="chip mono" style={{ height: 19, fontSize: 10, padding: '0 7px' }}>
-                {registered.binding.panelId}
-              </span>
-            )}
             <span className="right">
+              <span className="meter" title={`已用 ${(totalMediaBytes / 1024).toFixed(1)} / ${(SGPK_BODY_MAX_BYTES / 1024).toFixed(0)} KB (${usagePct}%)`}>
+                <i style={{ width: `${usagePct}%` }} />
+              </span>
               <em>
                 {(totalMediaBytes / 1024).toFixed(1)} / {(SGPK_BODY_MAX_BYTES / 1024).toFixed(0)} KB
               </em>
-              <span className="meter">
-                <i style={{ width: `${usagePct}%` }} />
-              </span>
             </span>
           </div>
           <div
@@ -420,19 +425,11 @@ export function ResourceConsole({
                       <Play style={{ width: 9, height: 9, fill: 'currentColor' }} />
                     </button>
                   )}
-                  {slot.kind === 'sgpk' && slot.previewUrls?.[0] ? (
-                    <img
-                      src={slot.previewUrls[0]}
+                  {slot.kind === 'sgpk' && slot.previewUrls && slot.previewUrls.length > 0 ? (
+                    <AnimatedSlotImg
+                      urls={slot.previewUrls}
+                      fps={slot.fps}
                       alt={slot.name ?? `槽位 ${i + 1}`}
-                      draggable={false}
-                      style={{
-                        width: '100%',
-                        height: '100%',
-                        objectFit: 'contain',
-                        imageRendering: 'pixelated',
-                        borderRadius: 6,
-                        display: 'block',
-                      }}
                     />
                   ) : slot.kind === 'face' ? (
                     <div
@@ -465,77 +462,84 @@ export function ResourceConsole({
 
         {/* 三操作出口 + 更多配置 */}
         <div className="con-act">
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button
-              className="btn sm"
-              onClick={() => setDrawerStage((s) => (s === 0 ? 1 : 0))}
-              style={{ flex: 1 }}
-            >
-              <SlidersHorizontal style={{ width: 13, height: 13 }} />
-              {drawerFull ? '收起面板' : '更多配置'}
-              <ChevronUp
-                style={{
-                  width: 13,
-                  height: 13,
-                  marginLeft: 'auto',
-                  transform: drawerOpen ? 'rotate(180deg)' : 'none',
-                  transition: 'transform 0.25s var(--ease)',
+          <div className="con-sub">
+            <Zap style={{ width: 13, height: 13 }} />
+            设备操作
+            <span className="right">
+              <em style={{ color: isConnected ? 'var(--ok)' : 'var(--muted)' }}>
+                {isConnected ? '已连接' : '离线预览'}
+              </em>
+            </span>
+          </div>
+          <div className="con-act-body">
+            <div className="con-act-main">
+              <button
+                className="btn"
+                onClick={() => setDrawerStage((s) => (s === 0 ? 1 : 0))}
+                style={{ flex: 1 }}
+              >
+                <SlidersHorizontal style={{ width: 14, height: 14 }} />
+                {drawerFull ? '收起面板' : '更多配置'}
+                <ChevronUp
+                  style={{
+                    width: 14,
+                    height: 14,
+                    marginLeft: 'auto',
+                    transform: drawerOpen ? 'rotate(180deg)' : 'none',
+                    transition: 'transform 0.25s var(--ease)',
+                  }}
+                />
+              </button>
+              <button
+                className="btn primary"
+                onClick={onSyncToDevice}
+                disabled={syncing}
+                title={
+                  isConnected
+                    ? '智能增量写入：自动同步已修改的配置、字体与图片/GIF 媒体包'
+                    : '未连接串口，点击将提示连接'
+                }
+              >
+                <Zap style={{ width: 14, height: 14 }} />
+                {syncing ? (syncStatusText ?? '写入中…') : '一键写入'}
+              </button>
+            </div>
+
+            <div className="con-act-sub">
+              <button className="btn sm" onClick={onSaveConfig}>
+                <Download style={{ width: 13, height: 13 }} />
+                保存配置
+              </button>
+              <button
+                className="btn sm"
+                onClick={() => importInputRef.current?.click()}
+              >
+                <FolderOpen style={{ width: 13, height: 13 }} />
+                导入
+              </button>
+              <button className="btn sm" onClick={onOpenShare}>
+                <Share2 style={{ width: 13, height: 13 }} />
+                分享配置
+              </button>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".pbtheme,.json"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) onImportConfig(file);
+                  e.target.value = '';
                 }}
               />
-            </button>
-            <button
-              className="btn sm primary"
-              onClick={onSyncToDevice}
-              disabled={syncing}
-              title={
-                isConnected
-                  ? '智能增量写入：自动同步已修改的配置、字体与图片/GIF 媒体包'
-                  : '未连接串口，点击将提示连接'
-              }
-            >
-              <Zap style={{ width: 13, height: 13 }} />
-              {syncing ? (syncStatusText ?? '写入中…') : '一键写入'}
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button className="btn xs" onClick={onSaveConfig}>
-              <Download style={{ width: 12, height: 12 }} />
-              保存配置
-            </button>
-            <button
-              className="btn xs"
-              onClick={() => importInputRef.current?.click()}
-            >
-              <FolderOpen style={{ width: 12, height: 12 }} />
-              导入
-            </button>
-            <button className="btn xs" onClick={onOpenShare}>
-              <Share2 style={{ width: 12, height: 12 }} />
-              分享配置
-            </button>
-            <input
-              ref={importInputRef}
-              type="file"
-              accept=".pbtheme,.json"
-              style={{ display: 'none' }}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) onImportConfig(file);
-                e.target.value = '';
-              }}
-            />
+            </div>
           </div>
         </div>
       </div>
 
-      {/* 第二层级（常用配置）+ 第三层级（全屏调试与实时测试面板） */}
+      {/* 第二层级（常用配置）+ 第三层级（全屏调试与实时测试面板，仅点击展开，禁用滚轮误触） */}
       <div className="con-more">
-        <div
-          ref={moreWrapRef}
-          className="con-more-wrap"
-          onWheel={handleMoreWheel}
-        >
+        <div ref={moreWrapRef} className="con-more-wrap">
           {BoundConfigPanel ? (
             <BoundConfigPanel
               features={activeFeatures}
@@ -565,7 +569,7 @@ export function ResourceConsole({
               }}
             >
               <ChevronDown style={{ width: 14, height: 14 }} />
-              <span>向下滚动或点击展开全屏调试面板（蜂鸣器调音台 / Agent 视觉 0x60 TLV，不写 Flash）</span>
+              <span>点击展开全屏调试面板（蜂鸣器调音台 / Agent 视觉 0x60 TLV，不写 Flash）</span>
             </div>
           )}
 

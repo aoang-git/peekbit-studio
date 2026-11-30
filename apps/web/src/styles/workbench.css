@@ -2243,8 +2243,8 @@ textarea:focus {
   display: grid;
   grid-template-columns: 44px 258px auto minmax(0, 1fr) auto;
   gap: 14px;
-  padding: 14px 18px 12px 12px;
-  align-items: center;
+  padding: 15px 18px 13px 12px;
+  align-items: stretch;
 }
 
 .con-bar > div {
@@ -2280,14 +2280,15 @@ textarea:focus {
 
 .con-dev {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 8px 14px 8px 4px;
-  border-right: 1px solid var(--line);
-  min-height: 98px;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 14px 0 4px;
+  border-right: 1px solid color-mix(in srgb, var(--line-2) 65%, transparent);
   border-radius: 10px;
   background: radial-gradient(
-    85% 80% at 48% 52%,
+    85% 80% at 48% 45%,
     color-mix(in srgb, var(--stage-a) 85%, transparent),
     transparent 74%
   );
@@ -2309,13 +2310,17 @@ textarea:focus {
 }
 
 .con-fonts {
+  display: flex;
+  flex-direction: column;
   padding-right: 16px;
-  border-right: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--line-2) 65%, transparent);
 }
 
 .con-fonts .pair {
+  height: 88px;
   display: grid;
   grid-template-columns: repeat(2, 106px);
+  grid-template-rows: repeat(2, 1fr);
   gap: 6px;
 }
 
@@ -2324,11 +2329,12 @@ textarea:focus {
   border-radius: 9px;
   border: 1px solid var(--line-2);
   background: var(--console-card-bg);
-  padding: 5px 7px;
+  padding: 3px 6px;
   text-align: left;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  justify-content: center;
+  gap: 2px;
   transition: 0.18s var(--ease);
   overflow: hidden;
 }
@@ -2345,7 +2351,7 @@ textarea:focus {
 }
 
 .font-slot .smpw {
-  height: 24px;
+  height: 21px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2380,11 +2386,14 @@ textarea:focus {
   display: flex;
   align-items: center;
   gap: 7px;
+  height: 18px;
+  line-height: 18px;
   font-size: 11.5px;
   font-weight: 700;
   color: var(--text-2);
   margin-bottom: 6px;
   white-space: nowrap;
+  flex: none;
 }
 
 .con-sub em {
@@ -2396,39 +2405,55 @@ textarea:focus {
 }
 
 .con-sub .meter {
-  width: 72px;
-  height: 4px;
-  border-radius: 5px;
+  width: clamp(110px, 12vw, 180px);
+  height: 6px;
+  border-radius: 999px;
   background: var(--panel-4);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
   overflow: hidden;
 }
 
 .con-sub .meter i {
   display: block;
   height: 100%;
+  border-radius: 999px;
   background: linear-gradient(90deg, var(--accent), #ffb020);
+  transition: width 0.25s var(--ease);
 }
 
 .con-sub .right {
   margin-left: auto;
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
+}
+
+.con-slots {
+  display: flex;
+  flex-direction: column;
+  padding-right: 14px;
+  border-right: 1px solid color-mix(in srgb, var(--line-2) 65%, transparent);
+}
+
+.con-slots .con-sub {
+  margin-bottom: 1px;
 }
 
 .slots {
   display: flex;
+  align-items: center;
   gap: 8px;
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 2px 20px 5px 2px;
+  margin: 0 0 -4px -4px;
+  padding: 5px 12px 4px 4px;
   scrollbar-width: thin;
 }
 
 .slot {
   flex: none;
-  width: 72px;
-  height: 72px;
+  width: 88px;
+  height: 88px;
   position: relative;
   border-radius: 11px;
   background: #0a0b0d;
@@ -2499,8 +2524,39 @@ textarea:focus {
 .con-act {
   display: flex;
   flex-direction: column;
+  align-self: stretch;
+}
+
+.con-act-body {
+  height: 88px;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
-  justify-content: center;
+}
+
+.con-act-main {
+  display: flex;
+  gap: 8px;
+}
+
+.con-act-main .btn {
+  height: 44px;
+  padding: 0 14px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+
+.con-act-sub {
+  display: flex;
+  gap: 6px;
+}
+
+.con-act-sub .btn {
+  flex: 1;
+  height: 36px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 9px;
 }
 
 .con-more {

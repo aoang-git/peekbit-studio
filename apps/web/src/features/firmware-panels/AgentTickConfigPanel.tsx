@@ -405,96 +405,102 @@ export function AgentTickConfigPanel({
         </div>
       </div>
 
-      {/* 2. 底部 8 个内置标签与配色（0x32 + 0x52/0x53） */}
+      {/* 2. 底部标签（仅本地日期/星期/农历 + 2 个离线自定义槽，外部监控标签由 peekbit-daemon 接管） */}
       <div className="cfg">
         <h5>
           <Tag className="ic" />
           底部标签
-          <span className="muted">{config.homeTags.length}/5 启用</span>
+          <span className="muted">
+            {config.homeTags.filter((id) => id <= 3 || id === 14 || id === 15).length}/5 启用
+          </span>
         </h5>
         <div
           style={{
             display: 'grid',
-            gap: 5,
-            maxHeight: 185,
-            overflow: 'auto',
+            gap: 6,
             paddingRight: 2,
           }}
         >
-          {config.tagColors.map((tag, idx) => {
-            const enabled = config.homeTags.includes(tag.id);
-            const factory = BUILTIN_TAGS_FACTORY[idx];
-            return (
-              <div key={tag.id} className="cfg-row" style={{ minHeight: 24 }}>
-                <input
-                  type="checkbox"
-                  checked={enabled}
-                  onChange={() => toggleHomeTag(tag.id)}
-                  title={enabled ? '点击取消显示' : '点击启用（最多 5 个）'}
-                />
-                <i
-                  className="pill-demo"
-                  style={{ background: tag.bgHex, color: tag.fgHex }}
-                >
-                  {tag.name}
-                </i>
-                {hasTagColor && (
-                  <>
-                    <input
-                      type="color"
-                      value={tag.bgHex}
-                      title="底色"
-                      onChange={(e) =>
-                        onChangeConfig((prev) => ({
-                          ...prev,
-                          tagColors: prev.tagColors.map((t, i) =>
-                            i === idx ? { ...t, mode: 1, bgHex: e.target.value } : t,
-                          ),
-                        }))
-                      }
-                    />
-                    <input
-                      type="color"
-                      value={tag.fgHex}
-                      title="文字色"
-                      onChange={(e) =>
-                        onChangeConfig((prev) => ({
-                          ...prev,
-                          tagColors: prev.tagColors.map((t, i) =>
-                            i === idx ? { ...t, mode: 1, fgHex: e.target.value } : t,
-                          ),
-                        }))
-                      }
-                    />
-                    {tag.mode === 1 && (
-                      <button
-                        className="btn xs ghost"
-                        style={{ padding: '0 4px', height: 20, fontSize: 10 }}
-                        title="恢复出厂色"
-                        onClick={() =>
+          {config.tagColors
+            .filter((tag) => tag.local)
+            .map((tag) => {
+              const enabled = config.homeTags.includes(tag.id);
+              const factory = BUILTIN_TAGS_FACTORY.find((f) => f.id === tag.id);
+              return (
+                <div key={tag.id} className="cfg-row" style={{ minHeight: 26 }}>
+                  <input
+                    type="checkbox"
+                    checked={enabled}
+                    onChange={() => toggleHomeTag(tag.id)}
+                    title={enabled ? '点击取消显示' : '点击启用（最多 5 个）'}
+                  />
+                  <i
+                    className="pill-demo"
+                    style={{ background: tag.bgHex, color: tag.fgHex }}
+                  >
+                    {tag.name}
+                  </i>
+                  {hasTagColor && (
+                    <>
+                      <input
+                        type="color"
+                        value={tag.bgHex}
+                        title="底色"
+                        onChange={(e) =>
                           onChangeConfig((prev) => ({
                             ...prev,
-                            tagColors: prev.tagColors.map((t, i) =>
-                              i === idx
-                                ? {
-                                    ...t,
-                                    mode: 0,
-                                    bgHex: factory.bgHex,
-                                    fgHex: factory.fgHex,
-                                  }
+                            tagColors: prev.tagColors.map((t) =>
+                              t.id === tag.id
+                                ? { ...t, mode: 1, bgHex: e.target.value }
                                 : t,
                             ),
                           }))
                         }
-                      >
-                        重置
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            );
-          })}
+                      />
+                      <input
+                        type="color"
+                        value={tag.fgHex}
+                        title="文字色"
+                        onChange={(e) =>
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            tagColors: prev.tagColors.map((t) =>
+                              t.id === tag.id
+                                ? { ...t, mode: 1, fgHex: e.target.value }
+                                : t,
+                            ),
+                          }))
+                        }
+                      />
+                      {tag.mode === 1 && factory && (
+                        <button
+                          className="btn xs ghost"
+                          style={{ padding: '0 4px', height: 20, fontSize: 10 }}
+                          title="恢复出厂色"
+                          onClick={() =>
+                            onChangeConfig((prev) => ({
+                              ...prev,
+                              tagColors: prev.tagColors.map((t) =>
+                                t.id === tag.id
+                                  ? {
+                                      ...t,
+                                      mode: 0,
+                                      bgHex: factory.bgHex,
+                                      fgHex: factory.fgHex,
+                                    }
+                                  : t,
+                              ),
+                            }))
+                          }
+                        >
+                          重置
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })}
 
           {hasPersistTags && (
             <>
