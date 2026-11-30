@@ -11,7 +11,7 @@ import type {
 const COMMUNITY_PLACEHOLDERS: CommunityPlaceholderItem[] = [
   {
     id: 1,
-    type: 'theme',
+    type: 'pack',
     title: '橙色工位 · 白块翻页',
     user: '阿当',
     hue: 24,
@@ -22,8 +22,10 @@ const COMMUNITY_PLACEHOLDERS: CommunityPlaceholderItem[] = [
     featured: true,
     hot: true,
     desc: '还原实物出厂风格：圆脸头像 + 白色翻页数字块，标签配色与 PLA 橙色外壳呼应。',
-    includes: ['配置', '字体 A', '头像 ×1'],
+    includes: ['配置', '字体 A', '头像 ×2'],
     cfg: { mode: 'face', av: 'face', cardEnabled: true, tb: '#ffffff', time: '014829' },
+    mockFonts: [{ name: 'Chakra Bold', fontFamily: "'Chakra Petch'" }],
+    sprites: ['cat', 'coffee'],
   },
   {
     id: 2,
@@ -35,9 +37,14 @@ const COMMUNITY_PLACEHOLDERS: CommunityPlaceholderItem[] = [
     fwHint: 'Agent Group v2',
     likes: 1640,
     downloads: 6210,
-    desc: '配合本地后台显示「工作中」与任务计时，空闲时自动切回时钟。',
+    desc: '配合本地后台显示「工作中」与任务计时，附带两套数字字体与 3 枚像素头像。',
     includes: ['配置', '字体 A/B', '头像 ×3'],
     cfg: { mode: 'agent', av: 'face', time: '010715' },
+    mockFonts: [
+      { name: 'Orbitron Wide', fontFamily: "'Orbitron'" },
+      { name: 'JetBrains Mono', fontFamily: "'JetBrains Mono'" },
+    ],
+    sprites: ['ghost', 'star', 'heart'],
   },
   {
     id: 3,
@@ -50,13 +57,13 @@ const COMMUNITY_PLACEHOLDERS: CommunityPlaceholderItem[] = [
     likes: 980,
     downloads: 4033,
     desc: '纯白大字铺满屏幕，远距离也能看清秒数。',
-    includes: ['配置', '字体 A'],
+    includes: ['配置'],
     cfg: { mode: 'home', cardEnabled: false, time: '030328' },
   },
   {
     id: 4,
     type: 'gif',
-    title: '像素幽灵 & 小怪 GIF ×6',
+    title: '像素幽灵 & 小怪 GIF ×4',
     user: 'pixel_moth',
     hue: 140,
     hw: 'both',
@@ -64,7 +71,7 @@ const COMMUNITY_PLACEHOLDERS: CommunityPlaceholderItem[] = [
     likes: 1205,
     downloads: 5470,
     desc: '8 帧循环小动画，适配头像区，单个体积 < 20 KB。',
-    includes: ['GIF ×6'],
+    includes: ['GIF ×4'],
     sprites: ['ghost', 'invader', 'mushroom', 'star'],
     gifBadge: '8 帧',
   },
@@ -84,7 +91,7 @@ const COMMUNITY_PLACEHOLDERS: CommunityPlaceholderItem[] = [
   },
   {
     id: 6,
-    type: 'theme',
+    type: 'pack',
     title: '赛博霓虹 · 上下渐变',
     user: 'neon_fox',
     hue: 290,
@@ -101,6 +108,13 @@ const COMMUNITY_PLACEHOLDERS: CommunityPlaceholderItem[] = [
       fa: 'linear-gradient(180deg,#5ef3ff,#8b6cff)',
       time: '235917',
     },
+    mockFonts: [
+      {
+        name: 'Saira Neon',
+        fontFamily: "'Saira Condensed'",
+        fontGradient: 'linear-gradient(180deg,#5ef3ff,#8b6cff)',
+      },
+    ],
   },
   {
     id: 7,

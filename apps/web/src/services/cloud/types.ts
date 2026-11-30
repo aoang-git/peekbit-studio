@@ -1,7 +1,38 @@
-import type { PreviewScreenMode, SpriteName } from '@/types/workbench';
+import type { AppearanceConfig, PreviewScreenMode, SpriteName } from '@/types/workbench';
 
 export type CommunityItemType = 'theme' | 'pack' | 'gif' | 'font';
 export type CommunityHardwareTag = 'bar-279' | 'mini-169' | 'both';
+
+export interface ResolvedCommunityFont {
+  slotIndex: 0 | 1;
+  name: string;
+  sfntBytes?: Uint8Array;
+  crc32c?: number;
+  glyphUrls?: string[];
+  previewStripUrl?: string;
+  fontFamily?: string;
+  fontGradient?: string;
+}
+
+export interface ResolvedCommunityMedia {
+  slotIndex: number;
+  name?: string;
+  fps: number;
+  isGif: boolean;
+  previewUrls?: string[];
+  sprite?: SpriteName;
+  paletteRgb565?: Uint16Array;
+  frames?: Uint8Array[];
+  encodedBytes?: number;
+}
+
+export interface ResolvedCommunityPayload {
+  status: 'loading' | 'ready' | 'error';
+  config?: AppearanceConfig;
+  customFonts: ResolvedCommunityFont[];
+  mediaItems: ResolvedCommunityMedia[];
+  error?: string;
+}
 
 export interface CloudUser {
   id: number;
@@ -72,6 +103,7 @@ export interface CommunityPlaceholderItem {
   gifBadge?: string;
   fontFamily?: string;
   fontGradient?: string;
+  mockFonts?: Array<{ name: string; fontFamily: string; fontGradient?: string }>;
 }
 
 export interface AdminFirmwareRecord {

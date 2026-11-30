@@ -12,6 +12,9 @@ import {
   FirmwareRegistry,
   isCustomFaceWireId,
   SFNT_TOTAL_BYTES,
+  SGPK_BODY_MAX_BYTES,
+  SGPK_MAX_SLOTS,
+  SGPK_MAX_TOTAL_FRAMES,
   type BoardManifest,
   type FaceCatalogItem,
   type SgpkSlotInput,
@@ -34,6 +37,9 @@ import type {
   CloudUser,
   CommunityPlaceholderItem,
   FirmwareCatalogItem,
+  ResolvedCommunityFont,
+  ResolvedCommunityMedia,
+  ResolvedCommunityPayload,
 } from '@/services/cloud/types';
 import { useDeviceSession } from '@/services/device/useDeviceSession';
 import { renderSfntToDataUrls } from '@/services/font/rasterizer';
@@ -732,59 +738,293 @@ export function App() {
     showToast(`「${payload.title}」已发布到社区，上传即公开展示！`);
   };
 
-  const handleLoadCommunityItem = async (item: CommunityPlaceholderItem) => {
+  const recordCommunityDownload = (item: CommunityPlaceholderItem) => {
+    if (!item.directPayloadPath) return;
+    void httpCloudProvider
+      .recordDownload(item.id)
+      .then((r) =>
+        setCommunityItems((prev) =>
+          prev.map((it) =>
+            it.id === item.id ? { ...it, downloads: r.downloadsCount } : it,
+          ),
+        ),
+      )
+      .catch(() => {});
+  };
+
+  const ensureBoardForItem = (item: CommunityPlaceholderItem) => {
     if (!selectedBoard) {
       const fallbackId = item.hw === 'mini-169' ? 'mini-169' : 'bar-279';
       setSelectedBoard(BoardRegistry.requireById(fallbackId));
     }
+  };
 
-    if (item.directPayloadPath) {
+  /**
+   * 仅覆盖外观类配置（时钟配色与动画 + 表情与触发），
+   * 严格保留本机系统设置（亮度/夜间/旋转180°/开机音效）、标签与 Agent 视觉。
+   */
+  const mergeAppearanceOnly = (
+    prev: AppearanceConfig,
+    incoming: AppearanceConfig,
+  ): AppearanceConfig => ({
+    ...prev,
+    // 时钟配色与动画
+    skin: incoming.skin,
+    animation: incoming.animation,
+    defaultColorHex: incoming.defaultColorHex,
+    clockColors: incoming.clockColors,
+    cardEnabled: incoming.cardEnabled,
+    cardBgHex: incoming.cardBgHex,
+    fontA: incoming.fontA,
+    // 表情与触发（含播放列表）
+    minuteFaceEnabled: incoming.minuteFaceEnabled,
+    minuteTriggerSecond: incoming.minuteTriggerSecond,
+    durationSeconds: incoming.durationSeconds,
+    minuteFacePlan: incoming.minuteFacePlan,
+    faceFgHex: incoming.faceFgHex,
+    faceEyeHex: incoming.faceEyeHex,
+    faceBadgeHex: incoming.faceBadgeHex,
+    badgeVisible: incoming.badgeVisible,
+    badgePos: incoming.badgePos,
+  });
+
+  const findFreeCustomFontSlot = (): 2 | 3 | null => {
+    for (const idx of [2, 3] as const) {
+      const s = fontSlots[idx];
+      const occupied = Boolean(s?.sfntBytes || s?.previewStripUrl || s?.ff);
+      if (!occupied) return idx;
+    }
+    return null;
+  };
+
+  const tryAppendMediaItems = (additions: MediaSlotItem[]): boolean => {
+    if (additions.length === 0) return false;
+    if (mediaSlots.length + additions.length > SGPK_MAX_SLOTS) {
+      showToast(
+        `媒体槽位不足（当前 ${mediaSlots.length}/${SGPK_MAX_SLOTS}），请先删除已有内容释放空间`,
+      );
+      return false;
+    }
+
+    const combined = [...mediaSlots, ...additions];
+    const sgpkInputs: SgpkSlotInput[] = [];
+    let totalFrames = 0;
+
+    combined.forEach((slot, idx) => {
+      if (slot.kind === 'sgpk' && slot.paletteRgb565 && slot.frames?.length) {
+        totalFrames += slot.frames.length;
+        sgpkInputs.push({
+          slotIndex: idx,
+          fps: slot.fps ?? 0,
+          paletteRgb565: slot.paletteRgb565,
+          frames: slot.frames,
+        });
+      }
+    });
+
+    if (totalFrames > SGPK_MAX_TOTAL_FRAMES) {
+      showToast(
+        `媒体总帧数超出上限（${totalFrames}/${SGPK_MAX_TOTAL_FRAMES} 帧），请先删除已有内容释放空间`,
+      );
+      return false;
+    }
+
+    if (sgpkInputs.length > 0) {
       try {
-        void httpCloudProvider
-          .recordDownload(item.id)
-          .then((r) =>
-            setCommunityItems((prev) =>
-              prev.map((it) =>
-                it.id === item.id ? { ...it, downloads: r.downloadsCount } : it,
-              ),
-            ),
-          )
-          .catch(() => {});
+        const encoded = encodeSgpkV3(sgpkInputs);
+        if (encoded.body.byteLength > SGPK_BODY_MAX_BYTES) {
+          showToast(
+            `媒体存储空间不足（上限 ${(SGPK_BODY_MAX_BYTES / 1024).toFixed(1)} KB），请先删除已有内容释放空间`,
+          );
+          return false;
+        }
+      } catch {
+        showToast(
+          `媒体存储空间不足（上限 ${(SGPK_BODY_MAX_BYTES / 1024).toFixed(1)} KB），请先删除已有内容释放空间`,
+        );
+        return false;
+      }
+    }
 
-        if (item.type === 'font') {
+    setMediaSlots(
+      combined.map((slot, idx) =>
+        slot.kind === 'sgpk' ? { ...slot, slotIndex: idx } : slot,
+      ),
+    );
+    return true;
+  };
+
+  const handleAppendCommunityFont = async (
+    item: CommunityPlaceholderItem,
+    font: ResolvedCommunityFont,
+  ) => {
+    ensureBoardForItem(item);
+    const targetIdx = findFreeCustomFontSlot();
+    if (targetIdx === null) {
+      showToast('自定义字库槽已满（2/2），请先删除已有字体释放空间');
+      return;
+    }
+
+    recordCommunityDownload(item);
+
+    if (font.sfntBytes && font.sfntBytes.length === SFNT_TOTAL_BYTES) {
+      const crc = font.crc32c ?? computeSfntCrc32c(font.sfntBytes);
+      const rendered =
+        font.glyphUrls && font.previewStripUrl
+          ? { glyphUrls: font.glyphUrls, previewStripUrl: font.previewStripUrl }
+          : renderSfntToDataUrls(font.sfntBytes);
+      await putCachedSfnt(crc, font.sfntBytes);
+      setFontSlots((prev) =>
+        prev.map((s, idx) =>
+          idx === targetIdx
+            ? {
+                builtin: false,
+                name: font.name || item.title,
+                ff: `'Chakra Petch'`,
+                sfntBytes: font.sfntBytes,
+                crc32c: crc,
+                previewStripUrl: rendered.previewStripUrl,
+                glyphUrls: rendered.glyphUrls,
+              }
+            : s,
+        ),
+      );
+      setActiveFontSlot(targetIdx);
+      setConfig((prev) => ({ ...prev, skin: targetIdx }));
+      showToast(
+        `已将字体「${font.name || item.title}」追加到自定义槽 ${targetIdx - 1}，点「一键写入」可增量同步`,
+      );
+      return;
+    }
+
+    const ff = font.fontFamily || "'Chakra Petch'";
+    const fontName = (font.name || ff.replace(/'/g, '')).trim();
+    setFontSlots((prev) =>
+      prev.map((s, idx) =>
+        idx === targetIdx ? { builtin: false, name: fontName, ff } : s,
+      ),
+    );
+    setActiveFontSlot(targetIdx);
+    setConfig((prev) => ({ ...prev, skin: targetIdx, fontA: ff }));
+    showToast(
+      `已将字体「${fontName}」追加到自定义槽 ${targetIdx - 1}，点「一键写入」可增量同步`,
+    );
+  };
+
+  const handleAppendCommunityMedia = (
+    item: CommunityPlaceholderItem,
+    media: ResolvedCommunityMedia,
+  ) => {
+    ensureBoardForItem(item);
+    const slotItem: MediaSlotItem =
+      media.paletteRgb565 && media.frames && media.frames.length > 0
+        ? {
+            kind: 'sgpk',
+            slotIndex: mediaSlots.length,
+            name: media.name || `素材 #${mediaSlots.length + 1}`,
+            fps: media.fps,
+            paletteRgb565: media.paletteRgb565,
+            frames: media.frames,
+            previewUrls: media.previewUrls,
+            encodedBytes: media.encodedBytes,
+            gif: media.isGif,
+          }
+        : {
+            kind: 'spr',
+            sprite: media.sprite ?? 'ghost',
+            gif: media.isGif,
+          };
+
+    if (!tryAppendMediaItems([slotItem])) return;
+    recordCommunityDownload(item);
+    showToast(
+      `已追加 1 个${media.isGif ? ' GIF ' : '图片'}到媒体槽 #${String(mediaSlots.length + 1).padStart(2, '0')}，点「一键写入」可增量同步`,
+    );
+  };
+
+  const handleLoadCommunityItem = async (
+    item: CommunityPlaceholderItem,
+    resolved?: ResolvedCommunityPayload,
+  ) => {
+    ensureBoardForItem(item);
+
+    // 单独发布的字体：走增量追加 + 满槽校验
+    if (item.type === 'font') {
+      if (resolved?.customFonts[0]) {
+        await handleAppendCommunityFont(item, resolved.customFonts[0]);
+        return;
+      }
+      if (item.directPayloadPath) {
+        const targetIdx = findFreeCustomFontSlot();
+        if (targetIdx === null) {
+          showToast('自定义字库槽已满（2/2），请先删除已有字体释放空间');
+          return;
+        }
+        try {
           const bytes = await httpCloudProvider.fetchCommunityPayloadBytes(item);
           if (bytes.length !== SFNT_TOTAL_BYTES) {
             throw new Error(`字库字节长度异常：${bytes.length} B`);
           }
           const crc = computeSfntCrc32c(bytes);
           const rendered = renderSfntToDataUrls(bytes);
-          await putCachedSfnt(crc, bytes);
-          const fontName = item.fontFamily || item.title;
-          setFontSlots((prev) =>
-            prev.map((s, idx) =>
-              idx === 2
-                ? {
-                    builtin: false,
-                    name: fontName,
-                    ff: `'Chakra Petch'`,
-                    sfntBytes: bytes,
-                    crc32c: crc,
-                    previewStripUrl: rendered.previewStripUrl,
-                    glyphUrls: rendered.glyphUrls,
-                  }
-                : s,
-            ),
-          );
-          setActiveFontSlot(2);
-          setConfig((prev) => ({ ...prev, skin: 2 }));
-          showToast(`已将字库「${item.title}」载入自定义槽 1，点「一键写入」可增量同步字库`);
-          return;
+          await handleAppendCommunityFont(item, {
+            slotIndex: 0,
+            name: item.fontFamily || item.title,
+            sfntBytes: bytes,
+            crc32c: crc,
+            glyphUrls: rendered.glyphUrls,
+            previewStripUrl: rendered.previewStripUrl,
+          });
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : '拉取云端字库失败');
         }
+        return;
+      }
+      if (item.fontFamily) {
+        await handleAppendCommunityFont(item, {
+          slotIndex: 0,
+          name: item.title,
+          fontFamily: item.fontFamily,
+          fontGradient: item.fontGradient,
+        });
+      }
+      return;
+    }
 
-        if (item.type === 'gif') {
+    // 单独发布的图片/GIF：走增量追加 + 槽位/帧数/容量校验
+    if (item.type === 'gif') {
+      if (resolved && resolved.mediaItems.length > 0) {
+        const additions: MediaSlotItem[] = resolved.mediaItems.map((m, i) =>
+          m.paletteRgb565 && m.frames?.length
+            ? {
+                kind: 'sgpk',
+                slotIndex: mediaSlots.length + i,
+                name: `${item.title} #${i + 1}`,
+                fps: m.fps,
+                paletteRgb565: m.paletteRgb565,
+                frames: m.frames,
+                previewUrls: m.previewUrls,
+                encodedBytes: m.encodedBytes,
+                gif: m.isGif,
+              }
+            : {
+                kind: 'spr',
+                sprite: m.sprite ?? 'ghost',
+                gif: m.isGif,
+              },
+        );
+        if (!tryAppendMediaItems(additions)) return;
+        recordCommunityDownload(item);
+        showToast(
+          `已将「${item.title}」中的 ${additions.length} 个媒体槽追加到工作台，点「一键写入」可增量同步`,
+        );
+        return;
+      }
+      if (item.directPayloadPath) {
+        try {
           const body = await httpCloudProvider.fetchCommunityPayloadBytes(item);
           const decodedSlots = decodeSgpkV3(body);
-          const imported: MediaSlotItem[] = decodedSlots.map((s) => ({
+          const additions: MediaSlotItem[] = decodedSlots.map((s) => ({
             kind: 'sgpk',
             slotIndex: s.slotIndex,
             name: `${item.title} #${s.slotIndex + 1}`,
@@ -795,63 +1035,137 @@ export function App() {
             encodedBytes: s.encodedBytes,
             gif: s.frames.length > 1,
           }));
-          setMediaSlots((prev) => [...prev, ...imported].slice(0, 32));
-          showToast(`已将「${item.title}」中的 ${imported.length} 个媒体槽追加到工作台，可增量写入`);
-          return;
+          if (!tryAppendMediaItems(additions)) return;
+          recordCommunityDownload(item);
+          showToast(
+            `已将「${item.title}」中的 ${additions.length} 个媒体槽追加到工作台，点「一键写入」可增量同步`,
+          );
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : '拉取云端媒体失败');
         }
-
-        const jsonText = await httpCloudProvider.fetchCommunityPayloadText(item);
-        const loaded = parsePbThemeV1(jsonText);
-        setConfig(loaded.config);
-        setActiveFontSlot(loaded.config.skin);
-        if (item.type === 'pack') {
-          if (loaded.fontSlots) setFontSlots(loaded.fontSlots);
-          if (loaded.mediaSlots) setMediaSlots(loaded.mediaSlots);
-          showToast(`已整包载入「${item.title}」，可自由微调后一键写入`);
-        } else {
-          showToast(`已套用主题「${item.title}」配置（保留你现有的字体与图片槽）`);
-        }
-        return;
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : '拉取云端资源失败');
         return;
       }
+      return;
     }
 
-    if (item.type === 'font' && item.fontFamily) {
-      const fontName = item.fontFamily.replace(/'/g, '');
-      setFontSlots((prev) =>
-        prev.map((s, idx) =>
-          idx === 2 ? { builtin: false, name: fontName, ff: item.fontFamily! } : s,
-        ),
+    // 配置类（theme / pack）：仅应用外观类配置（时钟配色与动画 + 表情与触发），并连同自带字体与媒体一并拉取
+    try {
+      let incomingConfig = resolved?.config;
+      let incomingFonts = resolved?.customFonts ?? [];
+      let incomingMedia = resolved?.mediaItems ?? [];
+
+      if (item.directPayloadPath && !incomingConfig) {
+        const jsonText = await httpCloudProvider.fetchCommunityPayloadText(item);
+        const loaded = parsePbThemeV1(jsonText);
+        incomingConfig = loaded.config;
+        if (loaded.fontSlots) {
+          const cf: ResolvedCommunityFont[] = [];
+          const s2 = loaded.fontSlots[2];
+          if (s2?.sfntBytes) {
+            cf.push({
+              slotIndex: 0,
+              name: s2.name || '自定义字体 1',
+              sfntBytes: s2.sfntBytes,
+              crc32c: s2.crc32c,
+              glyphUrls: s2.glyphUrls,
+              previewStripUrl: s2.previewStripUrl,
+            });
+          }
+          const s3 = loaded.fontSlots[3];
+          if (s3?.sfntBytes) {
+            cf.push({
+              slotIndex: 1,
+              name: s3.name || '自定义字体 2',
+              sfntBytes: s3.sfntBytes,
+              crc32c: s3.crc32c,
+              glyphUrls: s3.glyphUrls,
+              previewStripUrl: s3.previewStripUrl,
+            });
+          }
+          incomingFonts = cf;
+        }
+        if (loaded.mediaSlots) {
+          incomingMedia = loaded.mediaSlots
+            .filter((m) => m.kind === 'sgpk' && m.frames?.length)
+            .map((m, idx) => ({
+              slotIndex: m.slotIndex ?? idx,
+              name: m.name,
+              fps: m.fps ?? 0,
+              isGif: Boolean(m.gif || (m.frames && m.frames.length > 1)),
+              previewUrls: m.previewUrls,
+              paletteRgb565: m.paletteRgb565,
+              frames: m.frames,
+              encodedBytes: m.encodedBytes,
+            }));
+        }
+      }
+
+      recordCommunityDownload(item);
+
+      if (incomingConfig) {
+        setConfig((prev) => mergeAppearanceOnly(prev, incomingConfig!));
+        setActiveFontSlot(incomingConfig.skin);
+      }
+
+      if (incomingFonts.length > 0) {
+        for (const f of incomingFonts) {
+          if (f.sfntBytes && f.crc32c !== undefined) {
+            await putCachedSfnt(f.crc32c, f.sfntBytes);
+          }
+        }
+        setFontSlots((prev) =>
+          prev.map((slot, idx) => {
+            if (idx !== 2 && idx !== 3) return slot;
+            const target = incomingFonts.find((f) => f.slotIndex === idx - 2);
+            if (!target) return slot;
+            if (target.sfntBytes) {
+              return {
+                builtin: false,
+                name: target.name || `自定义槽 ${idx - 1}`,
+                ff: `'Chakra Petch'`,
+                sfntBytes: target.sfntBytes,
+                crc32c: target.crc32c,
+                previewStripUrl: target.previewStripUrl,
+                glyphUrls: target.glyphUrls,
+              };
+            }
+            return {
+              builtin: false,
+              name: target.name || `自定义槽 ${idx - 1}`,
+              ff: target.fontFamily || `'Chakra Petch'`,
+            };
+          }),
+        );
+      }
+
+      if (incomingMedia.length > 0) {
+        const nextMedia: MediaSlotItem[] = incomingMedia.map((m, idx) =>
+          m.paletteRgb565 && m.frames?.length
+            ? {
+                kind: 'sgpk',
+                slotIndex: m.slotIndex ?? idx,
+                name: m.name || `槽位 #${String(idx + 1).padStart(2, '0')}`,
+                fps: m.fps,
+                paletteRgb565: m.paletteRgb565,
+                frames: m.frames,
+                previewUrls: m.previewUrls,
+                encodedBytes: m.encodedBytes,
+                gif: m.isGif,
+              }
+            : {
+                kind: 'spr',
+                sprite: m.sprite ?? 'ghost',
+                gif: m.isGif,
+              },
+        );
+        setMediaSlots(nextMedia);
+      }
+
+      showToast(
+        `已拉取「${item.title}」的外观配置${incomingFonts.length > 0 || incomingMedia.length > 0 ? '及配套素材' : ''}到配置面板（保留你的系统设置与标签），点「一键写入」生效`,
       );
-      setActiveFontSlot(2);
-      setConfig((prev) => ({ ...prev, skin: 2, fontA: item.fontFamily! }));
-      showToast(`已将字体「${item.title}」载入自定义槽 1，可随时微调后写入`);
-      return;
-    }
-
-    if (item.type === 'gif' && item.sprites) {
-      setMediaSlots((prev) => {
-        const additions: MediaSlotItem[] = item.sprites!.map((sp) => ({
-          kind: 'spr',
-          sprite: sp,
-          gif: true,
-        }));
-        return [...prev, ...additions].slice(0, 32);
-      });
-      showToast(`已将「${item.title}」中的 ${item.sprites.length} 个素材追加到本机媒体槽`);
-      return;
-    }
-
-    if (item.cfg) {
-      setConfig((prev) => ({
-        ...prev,
-        previewScreen: item.cfg?.mode ?? prev.previewScreen,
-        cardEnabled: item.cfg?.cardEnabled ?? prev.cardEnabled,
-        cardBgHex: item.cfg?.tb ?? prev.cardBgHex,
-      }));
-      showToast(`已将样式「${item.title}」载入本机配置区，不影响你的图片/字体槽`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '拉取云端资源失败');
     }
   };
 
@@ -1075,7 +1389,15 @@ export function App() {
           isOfflineFallback={isCloudOffline}
           onToggleLike={(item) => void handleToggleCommunityLike(item)}
           onDeleteItem={(item) => void handleDeleteCommunityItem(item)}
-          onLoadItemToWorkspace={(item) => void handleLoadCommunityItem(item)}
+          onLoadItemToWorkspace={(item, resolved) =>
+            void handleLoadCommunityItem(item, resolved)
+          }
+          onAppendCommunityMedia={(item, media) =>
+            handleAppendCommunityMedia(item, media)
+          }
+          onAppendCommunityFont={(item, font) =>
+            void handleAppendCommunityFont(item, font)
+          }
         />
       </main>
 
