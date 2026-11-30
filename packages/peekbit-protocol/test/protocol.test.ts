@@ -502,4 +502,66 @@ describe('BoardRegistry 与 UFS2 分片规则', () => {
     readResp.set(encoded.body.subarray(0, 16), 6);
     expect(parseMediaReadResponse(readResp).data[0]).toBe(encoded.body[0]);
   });
+
+  it('0x39/0x3A 分钟表情计划与 0x41 表情目录编解码应与固件严格对齐', async () => {
+    const {
+      FACE_WIRE_AUTO,
+      FACE_WIRE_RANDOM,
+      buildGetFaceCatalogPayload,
+      buildSetMinuteFacePlanPayload,
+      customWireIdFromSlotIndex,
+      parseGetFaceCatalogResponse,
+      parseGetMinuteFacePlanResponse,
+    } = await import('../src/index');
+
+    // 0x3A 仅内置表情时 face_pack_crc 自动置 0
+    const builtinOnly = buildSetMinuteFacePlanPayload([0x01000001, FACE_WIRE_RANDOM], 0xdeadbeef);
+    expect(builtinOnly.length).toBe(6 + 2 * 4);
+    expect(builtinOnly[0]).toBe(2);
+    expect(builtinOnly[1]).toBe(2);
+    expect(new DataView(builtinOnly.buffer).getUint32(2, true)).toBe(0);
+
+    // 0x3A 含自定义槽位时携带 face_pack_crc
+    const customSlot0 = customWireIdFromSlotIndex(0);
+    expect(customSlot0).toBe(0x03000001);
+    const withCustom = buildSetMinuteFacePlanPayload([FACE_WIRE_AUTO, customSlot0], 0x12345678);
+    expect(withCustom.length).toBe(6 + 2 * 4);
+    expect(new DataView(withCustom.buffer).getUint32(2, true)).toBe(0x12345678);
+    expect(new DataView(withCustom.buffer).getUint32(6, true)).toBe(0x00000000);
+    expect(new DataView(withCustom.buffer).getUint32(10, true)).toBe(0x03000001);
+
+    // 0x39 响应解析（51 B）
+    const planResp = new Uint8Array(51);
+    const pv = new DataView(planResp.buffer);
+    pv.setUint8(0, 2);
+    pv.setUint8(1, 1);
+    pv.setUint8(2, 2);
+    pv.setUint32(3, FACE_WIRE_RANDOM, true);
+    pv.setUint32(7, 0x03000002, true);
+    pv.setUint32(43, 9, true);
+    pv.setUint32(47, 0xabcdef01, true);
+    const parsedPlan = parseGetMinuteFacePlanResponse(planResp);
+    expect(parsedPlan.count).toBe(2);
+    expect(parsedPlan.ids).toEqual([FACE_WIRE_RANDOM, 0x03000002]);
+    expect(parsedPlan.generation).toBe(9);
+    expect(parsedPlan.facePackCrc).toBe(0xabcdef01);
+
+    // 0x41 表情目录请求与响应
+    expect(buildGetFaceCatalogPayload(0)).toEqual(new Uint8Array([0]));
+    const keyBytes = new TextEncoder().encode('smile');
+    const catResp = new Uint8Array(2 + 7 + keyBytes.length);
+    const cv = new DataView(catResp.buffer);
+    cv.setUint8(0, 0xff);
+    cv.setUint8(1, 1);
+    cv.setUint32(2, 0x01000102, true);
+    cv.setUint8(6, 2);
+    cv.setUint8(7, 3);
+    cv.setUint8(8, keyBytes.length);
+    catResp.set(keyBytes, 9);
+    const parsedCat = parseGetFaceCatalogResponse(catResp);
+    expect(parsedCat.nextCursor).toBe(0xff);
+    expect(parsedCat.entries.length).toBe(1);
+    expect(parsedCat.entries[0].key).toBe('smile');
+    expect(parsedCat.entries[0].kind).toBe('builtin-face');
+  });
 });

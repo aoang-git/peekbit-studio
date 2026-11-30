@@ -476,6 +476,149 @@ export function buildPlaylistSetPayload(mode: number, wireIds: number[]): Uint8A
   return buf;
 }
 
+export const FACE_WIRE_AUTO = 0x00000000;
+export const FACE_WIRE_RANDOM = 0xffffffff;
+export const FACE_WIRE_CUSTOM_BASE = 0x03000001;
+export const MINUTE_FACE_PLAN_MAX = 10;
+
+export function isCustomFaceWireId(wireId: number): boolean {
+  const u = wireId >>> 0;
+  return u >= FACE_WIRE_CUSTOM_BASE && u < FACE_WIRE_CUSTOM_BASE + 32;
+}
+
+export function customSlotIndexFromWireId(wireId: number): number | null {
+  if (!isCustomFaceWireId(wireId)) return null;
+  return (wireId >>> 0) - FACE_WIRE_CUSTOM_BASE;
+}
+
+export function customWireIdFromSlotIndex(slotIndex: number): number {
+  return (FACE_WIRE_CUSTOM_BASE + Math.max(0, Math.min(31, Math.trunc(slotIndex)))) >>> 0;
+}
+
+/** 0x39 GET_MINUTE_FACE_PLAN（51 B，schema 2） */
+export interface MinuteFacePlanData {
+  schema: number;
+  storageStatus: number;
+  count: number;
+  ids: number[];
+  generation: number;
+  facePackCrc: number;
+}
+
+export function parseGetMinuteFacePlanResponse(data: Uint8Array): MinuteFacePlanData {
+  if (data.length < 51) {
+    throw new Error(`GET_MINUTE_FACE_PLAN 响应长度不足：${data.length} B（期望 51 B）`);
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const count = Math.min(MINUTE_FACE_PLAN_MAX, view.getUint8(2));
+  const ids: number[] = [];
+  for (let i = 0; i < count; i++) {
+    ids.push(view.getUint32(3 + i * 4, true));
+  }
+  return {
+    schema: view.getUint8(0),
+    storageStatus: view.getUint8(1),
+    count,
+    ids,
+    generation: view.getUint32(43, true),
+    facePackCrc: view.getUint32(47, true),
+  };
+}
+
+/** 0x3A SET_MINUTE_FACE_PLAN（6 + 4*count B，schema 2；count=0 恢复出厂 AUTO） */
+export function buildSetMinuteFacePlanPayload(
+  ids: number[],
+  facePackCrc = 0,
+): Uint8Array {
+  const clamped = ids.slice(0, MINUTE_FACE_PLAN_MAX).map((id) => id >>> 0);
+  const hasCustom = clamped.some((id) => isCustomFaceWireId(id));
+  const buf = new Uint8Array(6 + clamped.length * 4);
+  const view = new DataView(buf.buffer);
+  view.setUint8(0, 2); // wire schema 2
+  view.setUint8(1, clamped.length & 0xff);
+  view.setUint32(2, hasCustom ? (facePackCrc >>> 0) : 0, true);
+  clamped.forEach((id, idx) => {
+    view.setUint32(6 + idx * 4, id, true);
+  });
+  return buf;
+}
+
+export type FaceCatalogKind = 'auto' | 'builtin-face' | 'builtin-icon' | 'custom';
+
+export interface FaceCatalogItem {
+  wireId: number;
+  slotHandle: number;
+  caps: number;
+  key: string;
+  kind: FaceCatalogKind;
+}
+
+export interface FaceCatalogPage {
+  nextCursor: number;
+  entries: FaceCatalogItem[];
+}
+
+/** 未连机时的默认内置表情目录兜底（对齐固件 FRAMES 内置表，连机后由 0x41 实机目录覆盖） */
+export const DEFAULT_BUILTIN_FACE_CATALOG: readonly FaceCatalogItem[] = [
+  { wireId: 0x01000001, slotHandle: 1, caps: 3, key: 'idle', kind: 'builtin-face' },
+  { wireId: 0x01000102, slotHandle: 2, caps: 3, key: 'smile', kind: 'builtin-face' },
+  { wireId: 0x01000018, slotHandle: 3, caps: 3, key: 'angry', kind: 'builtin-face' },
+  { wireId: 0x0100001a, slotHandle: 4, caps: 3, key: 'sad', kind: 'builtin-face' },
+  { wireId: 0x01000105, slotHandle: 5, caps: 3, key: 'cry', kind: 'builtin-face' },
+  { wireId: 0x01000003, slotHandle: 6, caps: 3, key: 'surprised', kind: 'builtin-face' },
+  { wireId: 0x01000107, slotHandle: 7, caps: 3, key: 'investigate', kind: 'builtin-face' },
+  { wireId: 0x01000108, slotHandle: 8, caps: 3, key: 'yawn', kind: 'builtin-face' },
+  { wireId: 0x01000109, slotHandle: 9, caps: 3, key: 'sigh', kind: 'builtin-face' },
+  { wireId: 0x01000013, slotHandle: 10, caps: 3, key: 'laughing', kind: 'builtin-face' },
+];
+
+/** 0x41 GET_FACE_CATALOG 请求（1 B）：cursor(u8) */
+export function buildGetFaceCatalogPayload(cursor: number): Uint8Array {
+  return new Uint8Array([cursor & 0xff]);
+}
+
+/** 0x41 GET_FACE_CATALOG 响应：[next_cursor:u8, count:u8, (wire_id:u32, handle:u8, caps:u8, key_len:u8, key[])*] */
+export function parseGetFaceCatalogResponse(data: Uint8Array): FaceCatalogPage {
+  if (data.length < 2) {
+    throw new Error(`GET_FACE_CATALOG 响应长度不足：${data.length} B（期望 >= 2 B）`);
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const decoder = new TextDecoder('ascii');
+  const nextCursor = view.getUint8(0);
+  const count = view.getUint8(1);
+  const entries: FaceCatalogItem[] = [];
+  let offset = 2;
+
+  for (let i = 0; i < count; i++) {
+    if (offset + 7 > data.length) {
+      throw new Error(`GET_FACE_CATALOG 第 ${i} 项头部截断`);
+    }
+    const wireId = view.getUint32(offset, true);
+    const slotHandle = view.getUint8(offset + 4);
+    const caps = view.getUint8(offset + 5);
+    const keyLen = view.getUint8(offset + 6);
+    offset += 7;
+    if (offset + keyLen > data.length) {
+      throw new Error(`GET_FACE_CATALOG 第 ${i} 项 key 截断`);
+    }
+    const key = keyLen > 0 ? decoder.decode(data.subarray(offset, offset + keyLen)) : '';
+    offset += keyLen;
+
+    const kindByte = (wireId >>> 24) & 0xff;
+    let kind: FaceCatalogKind = 'builtin-face';
+    if (wireId === FACE_WIRE_AUTO) {
+      kind = 'auto';
+    } else if (isCustomFaceWireId(wireId)) {
+      kind = 'custom';
+    } else if (kindByte === 0x02) {
+      kind = 'builtin-icon';
+    }
+    entries.push({ wireId, slotHandle, caps, key, kind });
+  }
+
+  return { nextCursor, entries };
+}
+
 /** 0x50 GET_CLOCK_STYLE（9 B） */
 export function parseGetClockStyleResponse(data: Uint8Array): ClockStyleConfig {
   if (data.length < 9) {

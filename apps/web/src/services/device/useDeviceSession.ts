@@ -9,6 +9,7 @@ import {
   type BoardManifest,
   type BuzzerStepInput,
   type DeviceReadbackConfig,
+  type FaceCatalogItem,
   type FlashProgress,
   type FontResourceInfo,
   type HandshakeResult,
@@ -353,6 +354,15 @@ export function useDeviceSession() {
     return clientRef.current.readDeviceConfig(capsFeaturesRef.current);
   }, []);
 
+  const getFaceCatalog = useCallback(async (): Promise<FaceCatalogItem[] | null> => {
+    if (!clientRef.current || !transportRef.current?.isConnected) return null;
+    try {
+      return await clientRef.current.getFaceCatalog();
+    } catch {
+      return null;
+    }
+  }, []);
+
   const playBuzzer = useCallback(async (repeat: number, steps: BuzzerStepInput[]) => {
     if (!clientRef.current || !transportRef.current?.isConnected) {
       throw new Error('当前未连接设备，无法在实机蜂鸣器试播');
@@ -480,6 +490,13 @@ export function useDeviceSession() {
     await clientRef.current.clearMediaPack();
   }, []);
 
+  const playFaceWireId = useCallback(async (wireId: number, leaseMs = 10000) => {
+    if (!clientRef.current || !transportRef.current?.isConnected) {
+      throw new Error('当前未连接设备');
+    }
+    await clientRef.current.playFaceWireId(wireId, leaseMs);
+  }, []);
+
   const playMediaSlot = useCallback(async (slotIndex: number) => {
     if (!clientRef.current || !transportRef.current?.isConnected) {
       throw new Error('当前未连接设备');
@@ -499,6 +516,7 @@ export function useDeviceSession() {
     previewBrightness,
     syncTime,
     readDeviceConfig,
+    getFaceCatalog,
     playBuzzer,
     stopBuzzer,
     previewAgentStatus,
@@ -512,6 +530,7 @@ export function useDeviceSession() {
     readMediaPack,
     writeMediaPack,
     clearMediaPack,
+    playFaceWireId,
     playMediaSlot,
   };
 }

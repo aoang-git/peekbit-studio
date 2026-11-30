@@ -1,5 +1,6 @@
 import { useRef, useState, type WheelEvent } from 'react';
 import {
+  Bot,
   ChevronDown,
   ChevronUp,
   Download,
@@ -9,6 +10,7 @@ import {
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   Share2,
   SlidersHorizontal,
   Zap,
@@ -19,6 +21,7 @@ import {
   UFW1_FEATURES,
   type BoardManifest,
   type BuzzerStepInput,
+  type FaceCatalogItem,
 } from '@peekbit/protocol';
 import { DeviceCase } from '@/components/DeviceCase';
 import { PixelSprite } from '@/components/PixelSprite';
@@ -41,6 +44,7 @@ interface ResourceConsoleProps {
   fontSlots: FontSlotItem[];
   activeFontSlot: number;
   mediaSlots: MediaSlotItem[];
+  builtinFaces: FaceCatalogItem[];
   syncStatusText: string | null;
   isConnected: boolean;
   syncing: boolean;
@@ -48,6 +52,7 @@ interface ResourceConsoleProps {
   onSelectFontSlot: (index: number) => void;
   onEditFontSlot: (index: number) => void;
   onOpenSlotEditor: (index: number) => void;
+  onPlayFaceWireId: (wireId: number, label?: string) => void;
   onPlayMediaSlot: (index: number) => void;
   onReorderMediaSlots: (fromIndex: number, toIndex: number) => void;
   onPreviewBrightness: (percent: number) => void;
@@ -77,6 +82,7 @@ export function ResourceConsole({
   fontSlots,
   activeFontSlot,
   mediaSlots,
+  builtinFaces,
   syncStatusText,
   isConnected,
   syncing,
@@ -84,6 +90,7 @@ export function ResourceConsole({
   onSelectFontSlot,
   onEditFontSlot,
   onOpenSlotEditor,
+  onPlayFaceWireId,
   onPlayMediaSlot,
   onReorderMediaSlots,
   onPreviewBrightness,
@@ -114,6 +121,7 @@ export function ResourceConsole({
     features ?? registered?.binding.defaultFeatures ?? UFW1_FEATURES.ALL_V2;
   const BoundConfigPanel = registered?.ConfigPanel ?? null;
   const hasBuzzer = (activeFeatures & UFW1_FEATURES.BUZZER) !== 0;
+  const hasAgentV2 = (activeFeatures & UFW1_FEATURES.AGENT_GROUP_V2) !== 0;
 
   // 在第二层级向下滚动到底时，自动平滑进入第三层级全屏调试面板；在第三层级顶继续上滑则退回第二层级
   const handleMoreWheel = (e: WheelEvent<HTMLDivElement>) => {
@@ -498,10 +506,12 @@ export function ResourceConsole({
             <BoundConfigPanel
               features={activeFeatures}
               config={config}
+              mediaSlots={mediaSlots}
+              builtinFaces={builtinFaces}
+              isConnected={isConnected}
               onChangeConfig={onChangeConfig}
               onPreviewBrightness={onPreviewBrightness}
-              onPreviewAgentOnDevice={onPreviewAgentOnDevice}
-              onClearAgentOnDevice={onClearAgentOnDevice}
+              onPlayFaceWireId={onPlayFaceWireId}
               onFactoryReset={onFactoryReset}
             />
           ) : (
@@ -521,7 +531,7 @@ export function ResourceConsole({
               }}
             >
               <ChevronDown style={{ width: 14, height: 14 }} />
-              <span>向下滚动或点击展开全屏调试面板（蜂鸣器调音台 / 实时测试，不写 Flash）</span>
+              <span>向下滚动或点击展开全屏调试面板（蜂鸣器调音台 / Agent 视觉 0x60 TLV，不写 Flash）</span>
             </div>
           )}
 
@@ -555,27 +565,152 @@ export function ResourceConsole({
                   />
                 )}
 
-                {/* 预留第三层级扩展槽：后续可继续接入 0x33 在线临时标签、0x23/0x26 设备诊断等测试工具 */}
-                <div
-                  className="cfg"
-                  style={{
-                    borderStyle: 'dashed',
-                    background: 'transparent',
-                    justifyContent: 'center',
-                    alignItems: 'center',
-                    textAlign: 'center',
-                    gap: 6,
-                    minHeight: 180,
-                  }}
-                >
-                  <FlaskConical style={{ width: 20, height: 20, opacity: 0.45 }} />
-                  <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-2)' }}>
-                    扩展调试工具槽（预留）
+                {hasAgentV2 && (
+                  <div className="cfg">
+                    <h5>
+                      <Bot className="ic" />
+                      Agent 视觉
+                      <span className="muted">0x60 TLV · 联机生效</span>
+                    </h5>
+
+                    <div className="cfg-row">
+                      <span className="lb">来源名</span>
+                      <input
+                        type="text"
+                        maxLength={16}
+                        value={config.agentStyle.sourceLabel}
+                        style={{ flex: 1, height: 26 }}
+                        onChange={(e) =>
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            agentStyle: {
+                              ...prev.agentStyle,
+                              sourceLabel: e.target.value,
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+
+                    <div className="cfg-row">
+                      <span className="lb">圆点 / 条</span>
+                      <input
+                        type="color"
+                        value={config.agentStyle.dotHex}
+                        title="来源圆点色 (0x02)"
+                        onChange={(e) =>
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            agentStyle: {
+                              ...prev.agentStyle,
+                              dotHex: e.target.value,
+                            },
+                          }))
+                        }
+                      />
+                      <input
+                        type="color"
+                        value={config.agentStyle.barHex}
+                        title="状态提示条色 (0x04)"
+                        onChange={(e) =>
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            agentStyle: {
+                              ...prev.agentStyle,
+                              barHex: e.target.value,
+                            },
+                          }))
+                        }
+                      />
+                      <span className="muted" style={{ fontSize: 10.5, marginLeft: 'auto' }}>
+                        随态 TLV 下发，不写 Flash
+                      </span>
+                    </div>
+
+                    <div className="cfg-row">
+                      <span className="lb">胶囊底/字</span>
+                      <input
+                        type="color"
+                        value={config.agentStyle.chipBgHex}
+                        title="胶囊底色 (0x03)"
+                        onChange={(e) =>
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            agentStyle: {
+                              ...prev.agentStyle,
+                              chipBgHex: e.target.value,
+                            },
+                          }))
+                        }
+                      />
+                      <input
+                        type="color"
+                        value={config.agentStyle.chipFgHex}
+                        title="胶囊字色 (0x03)"
+                        onChange={(e) =>
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            agentStyle: {
+                              ...prev.agentStyle,
+                              chipFgHex: e.target.value,
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+
+                    <div className="cfg-row">
+                      <span className="lb">主字渐变</span>
+                      <input
+                        type="color"
+                        value={config.agentStyle.textTopHex}
+                        title="状态主字顶部色 (0x05)"
+                        onChange={(e) =>
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            agentStyle: {
+                              ...prev.agentStyle,
+                              textTopHex: e.target.value,
+                            },
+                          }))
+                        }
+                      />
+                      <input
+                        type="color"
+                        value={config.agentStyle.textBottomHex}
+                        title="状态主字底部色 (0x05)"
+                        onChange={(e) =>
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            agentStyle: {
+                              ...prev.agentStyle,
+                              textBottomHex: e.target.value,
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 6, marginTop: 'auto' }}>
+                      <button
+                        type="button"
+                        className="btn xs primary"
+                        style={{ flex: 1 }}
+                        onClick={onPreviewAgentOnDevice}
+                      >
+                        <RefreshCw style={{ width: 11, height: 11 }} />
+                        推实机预览
+                      </button>
+                      <button
+                        type="button"
+                        className="btn xs"
+                        onClick={onClearAgentOnDevice}
+                      >
+                        恢复时钟
+                      </button>
+                    </div>
                   </div>
-                  <div className="muted" style={{ fontSize: 11.5, maxWidth: 300, lineHeight: 1.55 }}>
-                    后续新增的联机测试项（如 0x33 临时标签、0x23/0x26 刷屏与诊断监测等不落盘功能）将统一扩展在此层级。
-                  </div>
-                </div>
+                )}
               </div>
             </div>
           )}

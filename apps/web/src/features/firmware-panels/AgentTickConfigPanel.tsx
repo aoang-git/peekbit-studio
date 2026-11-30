@@ -1,33 +1,99 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  Bot,
+  Image as ImageIcon,
+  ListVideo,
   Palette,
-  RefreshCw,
+  Play,
+  Plus,
   RotateCcw,
+  Settings,
+  Shapes,
+  Shuffle,
   Smile,
-  Sun,
+  Sparkles,
   Tag,
+  X,
 } from 'lucide-react';
 import {
   BUILTIN_TAGS_FACTORY,
+  FACE_WIRE_AUTO,
+  FACE_WIRE_RANDOM,
+  MINUTE_FACE_PLAN_MAX,
   UFW1_FEATURES,
+  customSlotIndexFromWireId,
+  customWireIdFromSlotIndex,
   type ClockColorMode,
+  type FaceCatalogItem,
 } from '@peekbit/protocol';
 import {
   BADGE_POS_LABELS,
   CLOCK_ANIMATION_LABELS,
   type AppearanceConfig,
+  type MediaSlotItem,
 } from '@/types/workbench';
 
 const DEMO_CLOCK_CHARS = ['1', '2', ':', '3', '4', ':', '5', '6'] as const;
 
+const FACE_KEY_ZH: Record<string, string> = {
+  idle: '待机',
+  smile: '微笑',
+  happy: '开心',
+  angry: '生气',
+  sad: '难过',
+  cry: '哭泣',
+  surprised: '惊讶',
+  shocked: '震惊',
+  curious: '好奇',
+  investigate: '观察',
+  thinking: '思考',
+  waiting: '等待',
+  listening: '倾听',
+  streaming: '输出中',
+  searching: '搜索',
+  reading: '阅读',
+  coding: '编码',
+  running: '运行中',
+  computing: '计算中',
+  controlling: '控制中',
+  blocked: '阻塞',
+  finished: '已完成',
+  failed: '失败',
+  waking: '苏醒',
+  excited: '兴奋',
+  proud: '得意',
+  playful: '调皮',
+  shy: '害羞',
+  yawn: '哈欠',
+  sigh: '叹气',
+  laughing: '大笑',
+  sleep: '困倦',
+  sleeping: '睡觉',
+  blink: '眨眼',
+  wink: '眨眼',
+  love: '喜欢',
+  confused: '疑惑',
+  loading: '加载',
+  working: '工作中',
+  done: '完成',
+  error: '异常',
+  confirm: '确认',
+};
+
+function formatBuiltinFaceLabel(key: string): string {
+  const lower = key.toLowerCase();
+  return FACE_KEY_ZH[lower] ?? key;
+}
+
 export interface FirmwareConfigPanelProps {
   features: number;
   config: AppearanceConfig;
+  mediaSlots: MediaSlotItem[];
+  builtinFaces: FaceCatalogItem[];
+  isConnected: boolean;
   onChangeConfig: (updater: (prev: AppearanceConfig) => AppearanceConfig) => void;
   onPreviewBrightness: (percent: number) => void;
-  onPreviewAgentOnDevice: () => void;
-  onClearAgentOnDevice: () => void;
+  onPlayFaceWireId: (wireId: number, label?: string) => void;
   onFactoryReset: () => void;
 }
 
@@ -38,21 +104,96 @@ export interface FirmwareConfigPanelProps {
 export function AgentTickConfigPanel({
   features,
   config,
+  mediaSlots,
+  builtinFaces,
+  isConnected,
   onChangeConfig,
   onPreviewBrightness,
-  onPreviewAgentOnDevice,
-  onClearAgentOnDevice,
+  onPlayFaceWireId,
   onFactoryReset,
 }: FirmwareConfigPanelProps) {
   const [selectedElement, setSelectedElement] = useState<number>(-1); // -1 = 全部元素统一设置
   const [confirmReset, setConfirmReset] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [plDragFrom, setPlDragFrom] = useState<number | null>(null);
+  const [plDragOver, setPlDragOver] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPickerOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pickerOpen]);
 
   const hasCard = (features & UFW1_FEATURES.CLOCK_CARD) !== 0;
   const hasTagColor = (features & UFW1_FEATURES.TAG_COLOR_PROFILE) !== 0;
   const hasBrightness = (features & UFW1_FEATURES.PWM_BRIGHTNESS) !== 0;
   const hasFaceExt = (features & UFW1_FEATURES.FACE_EXT_DOMAIN1) !== 0;
-  const hasAgentV2 = (features & UFW1_FEATURES.AGENT_GROUP_V2) !== 0;
   const hasPersistTags = (features & UFW1_FEATURES.PERSIST_TAGS) !== 0;
+
+  const plan =
+    config.minuteFacePlan.length > 0 ? config.minuteFacePlan : [FACE_WIRE_AUTO];
+  const isDefaultAuto = plan.length === 1 && (plan[0] >>> 0) === FACE_WIRE_AUTO;
+  const sgpkMediaEntries = mediaSlots
+    .map((slot, idx) => ({ slot, idx }))
+    .filter(
+      ({ slot }) =>
+        slot.kind === 'sgpk' && slot.frames && slot.frames.length > 0,
+    );
+  const builtinMap = new Map(builtinFaces.map((f) => [f.wireId >>> 0, f]));
+  const builtinFaceItems = builtinFaces.filter((f) => f.kind !== 'builtin-icon');
+  const builtinIconItems = builtinFaces.filter((f) => f.kind === 'builtin-icon');
+
+  const appendPlanItem = (wireId: number) => {
+    const normalizedId = wireId >>> 0;
+    onChangeConfig((prev) => {
+      const cur =
+        prev.minuteFacePlan.length > 0 ? prev.minuteFacePlan : [FACE_WIRE_AUTO];
+      if (cur.length >= MINUTE_FACE_PLAN_MAX) return prev;
+      const next = [...cur, normalizedId];
+      if (next.length >= MINUTE_FACE_PLAN_MAX) {
+        setPickerOpen(false);
+      }
+      return { ...prev, minuteFacePlan: next };
+    });
+  };
+
+  const removePlanItem = (index: number) => {
+    onChangeConfig((prev) => {
+      const cur =
+        prev.minuteFacePlan.length > 0 ? prev.minuteFacePlan : [FACE_WIRE_AUTO];
+      const next = cur.filter((_, i) => i !== index);
+      return {
+        ...prev,
+        minuteFacePlan: next.length > 0 ? next : [FACE_WIRE_AUTO],
+      };
+    });
+  };
+
+  const reorderPlanItem = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx) return;
+    onChangeConfig((prev) => {
+      const cur =
+        prev.minuteFacePlan.length > 0 ? [...prev.minuteFacePlan] : [FACE_WIRE_AUTO];
+      if (
+        fromIdx < 0 ||
+        toIdx < 0 ||
+        fromIdx >= cur.length ||
+        toIdx >= cur.length
+      ) {
+        return prev;
+      }
+      const [moved] = cur.splice(fromIdx, 1);
+      cur.splice(toIdx, 0, moved);
+      return { ...prev, minuteFacePlan: cur };
+    });
+  };
+
+  const resetPlanToAuto = () => {
+    onChangeConfig((prev) => ({ ...prev, minuteFacePlan: [FACE_WIRE_AUTO] }));
+  };
 
   const activeEl =
     selectedElement >= 0
@@ -471,135 +612,447 @@ export function AgentTickConfigPanel({
         </div>
       </div>
 
-      {/* 3. 表情外观、分钟触发与方向（0x37/0x38 + 0x58/0x59） */}
+      {/* 3. 表情外观、分钟触发、播放列表与方向（0x37/0x38 + 0x39/0x3A + 0x58/0x59） */}
       <div className="cfg">
         <h5>
           <Smile className="ic" />
           表情与触发
-          <span className="muted">0x38 · 0x59</span>
+          <span className="muted">0x38 · 0x3A · 0x59</span>
         </h5>
 
-        <div className="cfg-row">
-          <span className="lb">分钟表情</span>
-          <label className="sw" style={{ marginLeft: 'auto' }}>
-            <input
-              type="checkbox"
-              checked={config.minuteFaceEnabled}
-              onChange={(e) =>
-                onChangeConfig((prev) => ({
-                  ...prev,
-                  minuteFaceEnabled: e.target.checked,
-                }))
-              }
-            />
-            <span />
-          </label>
-        </div>
-
-        <div className="cfg-row">
-          <label>触发秒</label>
-          <input
-            type="range"
-            min={0}
-            max={59}
-            value={config.minuteTriggerSecond}
-            onChange={(e) =>
-              onChangeConfig((prev) => ({
-                ...prev,
-                minuteTriggerSecond: Number(e.target.value),
-              }))
-            }
-          />
-          <span className="val">{config.minuteTriggerSecond}s</span>
-        </div>
-
-        <div className="cfg-row">
-          <label>持续</label>
-          <input
-            type="range"
-            min={1}
-            max={60}
-            value={config.durationSeconds}
-            onChange={(e) =>
-              onChangeConfig((prev) => ({
-                ...prev,
-                durationSeconds: Number(e.target.value),
-              }))
-            }
-          />
-          <span className="val">
-            {config.durationSeconds === 60 ? '常驻' : `${config.durationSeconds}s`}
-          </span>
-        </div>
-
-        {hasFaceExt && (
-          <>
+        <div className="face-cfg-grid">
+          {/* 左栏：触发参数、外观配色、角标与方向 */}
+          <div className="face-cfg-left">
             <div className="cfg-row">
-              <span className="lb">脸 / 眼 / 标</span>
-              <input
-                type="color"
-                value={config.faceFgHex}
-                title="表情前景色"
-                onChange={(e) =>
-                  onChangeConfig((prev) => ({ ...prev, faceFgHex: e.target.value }))
-                }
-              />
-              <input
-                type="color"
-                value={config.faceEyeHex}
-                title="眼睛颜色"
-                onChange={(e) =>
-                  onChangeConfig((prev) => ({ ...prev, faceEyeHex: e.target.value }))
-                }
-              />
-              <input
-                type="color"
-                value={config.faceBadgeHex}
-                title="角标颜色"
-                onChange={(e) =>
-                  onChangeConfig((prev) => ({ ...prev, faceBadgeHex: e.target.value }))
-                }
-              />
-            </div>
-
-            <div className="cfg-row">
-              <span className="lb">角标</span>
-              <select
-                value={config.badgePos}
-                style={{ width: 68, height: 24, padding: '0 4px' }}
-                onChange={(e) =>
-                  onChangeConfig((prev) => ({
-                    ...prev,
-                    badgePos: Number(e.target.value) as 0 | 1 | 2 | 3,
-                  }))
-                }
-              >
-                {BADGE_POS_LABELS.map((lb, i) => (
-                  <option key={lb} value={i}>
-                    {lb}
-                  </option>
-                ))}
-              </select>
+              <span className="lb">分钟表情</span>
               <label className="sw" style={{ marginLeft: 'auto' }}>
                 <input
                   type="checkbox"
-                  checked={config.badgeVisible}
+                  checked={config.minuteFaceEnabled}
                   onChange={(e) =>
                     onChangeConfig((prev) => ({
                       ...prev,
-                      badgeVisible: e.target.checked,
+                      minuteFaceEnabled: e.target.checked,
                     }))
                   }
                 />
                 <span />
               </label>
             </div>
+
+            <div className="cfg-row">
+              <label>触发秒</label>
+              <input
+                type="range"
+                min={0}
+                max={59}
+                value={config.minuteTriggerSecond}
+                onChange={(e) =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    minuteTriggerSecond: Number(e.target.value),
+                  }))
+                }
+              />
+              <span className="val">{config.minuteTriggerSecond}s</span>
+            </div>
+
+            <div className="cfg-row">
+              <label>持续</label>
+              <input
+                type="range"
+                min={1}
+                max={60}
+                value={config.durationSeconds}
+                onChange={(e) =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    durationSeconds: Number(e.target.value),
+                  }))
+                }
+              />
+              <span className="val">
+                {config.durationSeconds === 60 ? '常驻' : `${config.durationSeconds}s`}
+              </span>
+            </div>
+
+            {hasFaceExt && (
+              <>
+                <div className="cfg-row">
+                  <span className="lb">脸 / 眼 / 标</span>
+                  <input
+                    type="color"
+                    value={config.faceFgHex}
+                    title="表情前景色"
+                    onChange={(e) =>
+                      onChangeConfig((prev) => ({ ...prev, faceFgHex: e.target.value }))
+                    }
+                  />
+                  <input
+                    type="color"
+                    value={config.faceEyeHex}
+                    title="眼睛颜色"
+                    onChange={(e) =>
+                      onChangeConfig((prev) => ({ ...prev, faceEyeHex: e.target.value }))
+                    }
+                  />
+                  <input
+                    type="color"
+                    value={config.faceBadgeHex}
+                    title="角标颜色"
+                    onChange={(e) =>
+                      onChangeConfig((prev) => ({ ...prev, faceBadgeHex: e.target.value }))
+                    }
+                  />
+                </div>
+
+                <div className="cfg-row">
+                  <span className="lb">角标</span>
+                  <select
+                    value={config.badgePos}
+                    style={{ width: 68, height: 24, padding: '0 4px' }}
+                    onChange={(e) =>
+                      onChangeConfig((prev) => ({
+                        ...prev,
+                        badgePos: Number(e.target.value) as 0 | 1 | 2 | 3,
+                      }))
+                    }
+                  >
+                    {BADGE_POS_LABELS.map((lb, i) => (
+                      <option key={lb} value={i}>
+                        {lb}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="sw" style={{ marginLeft: 'auto' }}>
+                    <input
+                      type="checkbox"
+                      checked={config.badgeVisible}
+                      onChange={(e) =>
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          badgeVisible: e.target.checked,
+                        }))
+                      }
+                    />
+                    <span />
+                  </label>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* 右栏：持久化分钟表情播放列表（0x39/0x3A，最多 10 项，支持拖拽排序与角标删除） */}
+          <div className="face-cfg-right">
+            <div className="pl-head">
+              <ListVideo style={{ width: 13, height: 13, color: 'var(--accent)' }} />
+              <span>播放列表</span>
+              <span className="mono muted" style={{ fontSize: 10.5 }}>
+                {plan.length}/{MINUTE_FACE_PLAN_MAX}
+              </span>
+              {!isDefaultAuto && (
+                <button
+                  type="button"
+                  className="btn xs ghost"
+                  style={{
+                    marginLeft: 'auto',
+                    height: 20,
+                    padding: '0 6px',
+                    fontSize: 10,
+                  }}
+                  title="恢复出厂默认 AUTO"
+                  onClick={resetPlanToAuto}
+                >
+                  恢复默认
+                </button>
+              )}
+            </div>
+
+            <div className="pl-grid">
+              {plan.map((wireId, idx) => {
+                const u = wireId >>> 0;
+                const isAuto = u === FACE_WIRE_AUTO;
+                const isRandom = u === FACE_WIRE_RANDOM;
+                const customSlotIdx = customSlotIndexFromWireId(u);
+                const customSlot =
+                  customSlotIdx !== null ? mediaSlots[customSlotIdx] : undefined;
+                const builtinItem = builtinMap.get(u);
+                const showDelete = !isDefaultAuto;
+                const isDragTarget =
+                  plDragOver === idx && plDragFrom !== null && plDragFrom !== idx;
+
+                return (
+                  <div
+                    key={`${idx}-${u}`}
+                    draggable
+                    onDragStart={(e) => {
+                      setPlDragFrom(idx);
+                      e.dataTransfer.effectAllowed = 'move';
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (plDragOver !== idx) setPlDragOver(idx);
+                    }}
+                    onDragLeave={() => {
+                      if (plDragOver === idx) setPlDragOver(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (plDragFrom !== null && plDragFrom !== idx) {
+                        reorderPlanItem(plDragFrom, idx);
+                      }
+                      setPlDragFrom(null);
+                      setPlDragOver(null);
+                    }}
+                    onDragEnd={() => {
+                      setPlDragFrom(null);
+                      setPlDragOver(null);
+                    }}
+                    className={`pl-item${isDragTarget ? ' drag-over' : ''}`}
+                    style={{
+                      opacity: plDragFrom === idx ? 0.45 : 1,
+                      background:
+                        customSlot?.kind === 'sgpk' && customSlot.previewUrls?.[0]
+                          ? '#0b0c0f'
+                          : undefined,
+                    }}
+                    title={
+                      isAuto
+                        ? 'AUTO（出厂默认节奏，可拖拽排序）'
+                        : isRandom
+                          ? '随机内置表情（可拖拽排序）'
+                          : customSlotIdx !== null
+                            ? `自定义槽 #${String(customSlotIdx + 1).padStart(2, '0')}（可拖拽排序）`
+                            : `内置表情：${builtinItem ? formatBuiltinFaceLabel(builtinItem.key) : `0x${u.toString(16)}`}（可拖拽排序）`
+                    }
+                  >
+                    <span className="pl-idx">{String(idx + 1).padStart(2, '0')}</span>
+                    {showDelete && (
+                      <button
+                        type="button"
+                        className="pl-del"
+                        title="移除此项"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removePlanItem(idx);
+                        }}
+                      >
+                        <X style={{ width: 9, height: 9 }} />
+                      </button>
+                    )}
+
+                    {isAuto ? (
+                      <>
+                        <Sparkles
+                          style={{ width: 13, height: 13, color: 'var(--accent)' }}
+                        />
+                        <span className="pl-lbl">AUTO</span>
+                        <span className="pl-sub">{isDefaultAuto ? '出厂' : '默认'}</span>
+                      </>
+                    ) : isRandom ? (
+                      <>
+                        <Shuffle style={{ width: 13, height: 13, color: '#58b4ff' }} />
+                        <span className="pl-lbl">随机</span>
+                        <span className="pl-sub">内置池</span>
+                      </>
+                    ) : customSlotIdx !== null ? (
+                      customSlot?.kind === 'sgpk' && customSlot.previewUrls?.[0] ? (
+                        <>
+                          <img
+                            src={customSlot.previewUrls[0]}
+                            alt={`槽位 #${customSlotIdx + 1}`}
+                            draggable={false}
+                            style={{
+                              width: '100%',
+                              height: '100%',
+                              objectFit: 'contain',
+                              imageRendering: 'pixelated',
+                              borderRadius: 5,
+                            }}
+                          />
+                          <span
+                            style={{
+                              position: 'absolute',
+                              left: 3,
+                              bottom: 2,
+                              fontSize: 8,
+                              fontFamily: 'var(--font-mono)',
+                              fontWeight: 700,
+                              padding: '0 3px',
+                              borderRadius: 3,
+                              background: 'rgba(0, 0, 0, 0.72)',
+                              color: '#fff',
+                            }}
+                          >
+                            #{String(customSlotIdx + 1).padStart(2, '0')}
+                            {customSlot.gif ? ' GIF' : ''}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <ImageIcon
+                            style={{ width: 13, height: 13, color: 'var(--warn)' }}
+                          />
+                          <span className="pl-lbl">
+                            #{String(customSlotIdx + 1).padStart(2, '0')}
+                          </span>
+                          <span className="pl-sub">空槽</span>
+                        </>
+                      )
+                    ) : (
+                      <>
+                        {builtinItem?.kind === 'builtin-icon' || ((u >>> 24) & 0xff) === 0x02 ? (
+                          <Shapes style={{ width: 13, height: 13, color: '#22b8cf' }} />
+                        ) : (
+                          <Smile style={{ width: 13, height: 13, color: '#ffb020' }} />
+                        )}
+                        <span className="pl-lbl">
+                          {builtinItem
+                            ? formatBuiltinFaceLabel(builtinItem.key)
+                            : `0x${(u & 0xffff).toString(16)}`}
+                        </span>
+                        <span className="pl-sub">
+                          {builtinItem?.kind === 'builtin-icon' || ((u >>> 24) & 0xff) === 0x02
+                            ? '图标'
+                            : '表情'}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+
+              {plan.length < MINUTE_FACE_PLAN_MAX && (
+                <button
+                  type="button"
+                  className="pl-item add-btn"
+                  onClick={() => setPickerOpen(true)}
+                  title="点击追加播放项（最多 10 项）"
+                >
+                  <Plus style={{ width: 16, height: 16 }} />
+                  <span style={{ fontSize: 9.5 }}>追加</span>
+                </button>
+              )}
+            </div>
+
+            <div
+              className="muted"
+              style={{ fontSize: 10.5, lineHeight: 1.45, marginTop: 'auto' }}
+            >
+              {isDefaultAuto
+                ? '出厂默认 AUTO：点击「+」追加自定义图片/GIF 或内置表情，拖拽可排序。'
+                : '按列表顺序持久化轮播；单选 1 项 + 持续「常驻」可永久固定显示该项。'}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 4. 系统设置：硬件 PWM 亮度、夜间降亮、屏幕方向与开机音效（0x55 · 0x38 · 0x59） */}
+      <div className="cfg">
+        <h5>
+          <Settings className="ic" />
+          系统设置
+          <span className="muted">0x55 · 0x38 · 0x59</span>
+        </h5>
+
+        {hasBrightness && (
+          <>
+            <div className="cfg-row">
+              <label>默认亮度</label>
+              <input
+                type="range"
+                min={1}
+                max={100}
+                value={config.defaultBrightness}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  onChangeConfig((prev) => ({ ...prev, defaultBrightness: v }));
+                  onPreviewBrightness(v);
+                }}
+              />
+              <span className="val">{config.defaultBrightness}%</span>
+            </div>
+
+            <div className="cfg-row">
+              <label>夜间亮度</label>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={config.nightBrightness}
+                onChange={(e) =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    nightBrightness: Number(e.target.value),
+                  }))
+                }
+              />
+              <span className="val">{config.nightBrightness}%</span>
+            </div>
+
+            <div className="cfg-row">
+              <span className="lb">夜间降亮</span>
+              <label className="sw" style={{ marginLeft: 'auto' }}>
+                <input
+                  type="checkbox"
+                  checked={nightEnabled}
+                  onChange={(e) =>
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      nightStartHour: e.target.checked ? 22 : 0,
+                      nightEndHour: e.target.checked ? 7 : 0,
+                    }))
+                  }
+                />
+                <span />
+              </label>
+            </div>
+
+            {nightEnabled && (
+              <div className="cfg-row">
+                <span className="lb">整点时段</span>
+                <select
+                  value={config.nightStartHour}
+                  style={{ height: 26, width: 64 }}
+                  onChange={(e) =>
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      nightStartHour: Number(e.target.value),
+                    }))
+                  }
+                >
+                  {Array.from({ length: 24 }, (_, h) => (
+                    <option key={h} value={h}>
+                      {String(h).padStart(2, '0')}:00
+                    </option>
+                  ))}
+                </select>
+                <span>→</span>
+                <select
+                  value={config.nightEndHour}
+                  style={{ height: 26, width: 64 }}
+                  onChange={(e) =>
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      nightEndHour: Number(e.target.value),
+                    }))
+                  }
+                >
+                  {Array.from({ length: 24 }, (_, h) => (
+                    <option key={h} value={h}>
+                      {String(h).padStart(2, '0')}:00
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </>
         )}
 
         <div className="cfg-row">
-          <span className="lb">旋转180°</span>
-          <label className="sw">
+          <span className="lb">屏幕旋转180°</span>
+          <label className="sw" style={{ marginLeft: 'auto' }}>
             <input
               type="checkbox"
               checked={config.savedOrientation === 1}
@@ -612,285 +1065,359 @@ export function AgentTickConfigPanel({
             />
             <span />
           </label>
-          {hasFaceExt && (
-            <>
-              <span className="muted" style={{ marginLeft: 'auto', fontSize: 11 }}>
-                开机音
-              </span>
-              <label className="sw">
-                <input
-                  type="checkbox"
-                  checked={config.startupBeep}
-                  onChange={(e) =>
-                    onChangeConfig((prev) => ({
-                      ...prev,
-                      startupBeep: e.target.checked,
-                    }))
-                  }
-                />
-                <span />
-              </label>
-            </>
-          )}
         </div>
+
+        {hasFaceExt && (
+          <div className="cfg-row">
+            <span className="lb">开机音效</span>
+            <label className="sw" style={{ marginLeft: 'auto' }}>
+              <input
+                type="checkbox"
+                checked={config.startupBeep}
+                onChange={(e) =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    startupBeep: e.target.checked,
+                  }))
+                }
+              />
+              <span />
+            </label>
+          </div>
+        )}
+
+        <button
+          type="button"
+          className={`btn xs ${confirmReset ? 'danger' : 'ghost'}`}
+          style={{ marginTop: 'auto', alignSelf: 'flex-end' }}
+          onClick={() => {
+            if (!confirmReset) {
+              setConfirmReset(true);
+              window.setTimeout(() => setConfirmReset(false), 3000);
+              return;
+            }
+            setConfirmReset(false);
+            onFactoryReset();
+          }}
+        >
+          <RotateCcw style={{ width: 11, height: 11 }} />
+          {confirmReset ? '再次点击确认重置' : '恢复设备默认'}
+        </button>
       </div>
 
-      {/* 4. 硬件 PWM 亮度与夜间降亮（0x54/0x55/0x56） */}
-      {hasBrightness && (
-        <div className="cfg">
-          <h5>
-            <Sun className="ic" />
-            亮度与夜间
-            <span className="muted">0x55 · 0x56</span>
-          </h5>
-
-          <div className="cfg-row">
-            <label>默认亮度</label>
-            <input
-              type="range"
-              min={1}
-              max={100}
-              value={config.defaultBrightness}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                onChangeConfig((prev) => ({ ...prev, defaultBrightness: v }));
-                onPreviewBrightness(v);
-              }}
-            />
-            <span className="val">{config.defaultBrightness}%</span>
-          </div>
-
-          <div className="cfg-row">
-            <label>夜间亮度</label>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={config.nightBrightness}
-              onChange={(e) =>
-                onChangeConfig((prev) => ({
-                  ...prev,
-                  nightBrightness: Number(e.target.value),
-                }))
-              }
-            />
-            <span className="val">{config.nightBrightness}%</span>
-          </div>
-
-          <div className="cfg-row">
-            <span className="lb">夜间降亮</span>
-            <label className="sw" style={{ marginLeft: 'auto' }}>
-              <input
-                type="checkbox"
-                checked={nightEnabled}
-                onChange={(e) =>
-                  onChangeConfig((prev) => ({
-                    ...prev,
-                    nightStartHour: e.target.checked ? 22 : 0,
-                    nightEndHour: e.target.checked ? 7 : 0,
-                  }))
-                }
-              />
-              <span />
-            </label>
-          </div>
-
-          {nightEnabled && (
-            <div className="cfg-row">
-              <span className="lb">整点时段</span>
-              <select
-                value={config.nightStartHour}
-                style={{ height: 26, width: 64 }}
-                onChange={(e) =>
-                  onChangeConfig((prev) => ({
-                    ...prev,
-                    nightStartHour: Number(e.target.value),
-                  }))
-                }
-              >
-                {Array.from({ length: 24 }, (_, h) => (
-                  <option key={h} value={h}>
-                    {String(h).padStart(2, '0')}:00
-                  </option>
-                ))}
-              </select>
-              <span>→</span>
-              <select
-                value={config.nightEndHour}
-                style={{ height: 26, width: 64 }}
-                onChange={(e) =>
-                  onChangeConfig((prev) => ({
-                    ...prev,
-                    nightEndHour: Number(e.target.value),
-                  }))
-                }
-              >
-                {Array.from({ length: 24 }, (_, h) => (
-                  <option key={h} value={h}>
-                    {String(h).padStart(2, '0')}:00
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div className="cfg-row">
-            <span className="lb">夜间预览</span>
-            <label className="sw" style={{ marginLeft: 'auto' }}>
-              <input
-                type="checkbox"
-                checked={config.nightPreview}
-                onChange={(e) =>
-                  onChangeConfig((prev) => ({
-                    ...prev,
-                    nightPreview: e.target.checked,
-                  }))
-                }
-              />
-              <span />
-            </label>
-          </div>
-
-          <button
-            className={`btn xs ${confirmReset ? 'danger' : 'ghost'}`}
-            style={{ marginTop: 'auto', alignSelf: 'flex-end' }}
-            onClick={() => {
-              if (!confirmReset) {
-                setConfirmReset(true);
-                window.setTimeout(() => setConfirmReset(false), 3000);
-                return;
-              }
-              setConfirmReset(false);
-              onFactoryReset();
-            }}
+      {/* 播放列表内容选择弹窗（Portal 挂载到 document.body，在网页最顶层完整展示，支持右上角 ▶ 10秒实机预览） */}
+      {pickerOpen &&
+        createPortal(
+          <div
+            className="modal-wrap"
+            style={{ zIndex: 90 }}
+            onClick={() => setPickerOpen(false)}
+            role="dialog"
+            aria-modal="true"
           >
-            <RotateCcw style={{ width: 11, height: 11 }} />
-            {confirmReset ? '再次点击确认重置' : '恢复设备默认'}
-          </button>
-        </div>
-      )}
-
-      {/* 5. Agent 状态页视觉（0x60 TLV 联机生效，不写 Flash） */}
-      {hasAgentV2 && (
-        <div className="cfg">
-          <h5>
-            <Bot className="ic" />
-            Agent 视觉
-            <span className="muted">0x60 TLV</span>
-          </h5>
-
-          <div className="cfg-row">
-            <span className="lb">来源名</span>
-            <input
-              type="text"
-              maxLength={16}
-              value={config.agentStyle.sourceLabel}
-              style={{ flex: 1, height: 26 }}
-              onChange={(e) =>
-                onChangeConfig((prev) => ({
-                  ...prev,
-                  agentStyle: { ...prev.agentStyle, sourceLabel: e.target.value },
-                }))
-              }
-            />
-          </div>
-
-          <div className="cfg-row">
-            <span className="lb">圆点 / 条</span>
-            <input
-              type="color"
-              value={config.agentStyle.dotHex}
-              title="来源圆点色 (0x02)"
-              onChange={(e) =>
-                onChangeConfig((prev) => ({
-                  ...prev,
-                  agentStyle: { ...prev.agentStyle, dotHex: e.target.value },
-                }))
-              }
-            />
-            <input
-              type="color"
-              value={config.agentStyle.barHex}
-              title="状态提示条色 (0x04)"
-              onChange={(e) =>
-                onChangeConfig((prev) => ({
-                  ...prev,
-                  agentStyle: { ...prev.agentStyle, barHex: e.target.value },
-                }))
-              }
-            />
-            <span className="muted" style={{ fontSize: 10.5, marginLeft: 'auto' }}>
-              联机生效
-            </span>
-          </div>
-
-          <div className="cfg-row">
-            <span className="lb">胶囊底/字</span>
-            <input
-              type="color"
-              value={config.agentStyle.chipBgHex}
-              title="胶囊底色 (0x03)"
-              onChange={(e) =>
-                onChangeConfig((prev) => ({
-                  ...prev,
-                  agentStyle: { ...prev.agentStyle, chipBgHex: e.target.value },
-                }))
-              }
-            />
-            <input
-              type="color"
-              value={config.agentStyle.chipFgHex}
-              title="胶囊字色 (0x03)"
-              onChange={(e) =>
-                onChangeConfig((prev) => ({
-                  ...prev,
-                  agentStyle: { ...prev.agentStyle, chipFgHex: e.target.value },
-                }))
-              }
-            />
-          </div>
-
-          <div className="cfg-row">
-            <span className="lb">主字渐变</span>
-            <input
-              type="color"
-              value={config.agentStyle.textTopHex}
-              title="状态主字顶部色 (0x05)"
-              onChange={(e) =>
-                onChangeConfig((prev) => ({
-                  ...prev,
-                  agentStyle: { ...prev.agentStyle, textTopHex: e.target.value },
-                }))
-              }
-            />
-            <input
-              type="color"
-              value={config.agentStyle.textBottomHex}
-              title="状态主字底部色 (0x05)"
-              onChange={(e) =>
-                onChangeConfig((prev) => ({
-                  ...prev,
-                  agentStyle: { ...prev.agentStyle, textBottomHex: e.target.value },
-                }))
-              }
-            />
-          </div>
-
-          <div style={{ display: 'flex', gap: 6, marginTop: 'auto' }}>
-            <button
-              className="btn xs primary"
-              style={{ flex: 1 }}
-              onClick={onPreviewAgentOnDevice}
+            <div
+              className="modal md"
+              style={{ width: 'min(700px, 100%)' }}
+              onClick={(e) => e.stopPropagation()}
             >
-              <RefreshCw style={{ width: 11, height: 11 }} />
-              推实机预览
-            </button>
-            <button className="btn xs" onClick={onClearAgentOnDevice}>
-              恢复时钟
-            </button>
-          </div>
-        </div>
-      )}
+              <div className="m-head">
+                <ListVideo style={{ width: 18, height: 18, color: 'var(--accent)' }} />
+                <div style={{ flex: 1 }}>
+                  <span className="eyebrow">MINUTE FACE PLAN · 0x3A</span>
+                  <h3>选择要追加的播放内容</h3>
+                </div>
+                <span className="chip mono">
+                  已选 {plan.length} / {MINUTE_FACE_PLAN_MAX}
+                </span>
+                <button
+                  type="button"
+                  className="btn icon xs"
+                  onClick={() => setPickerOpen(false)}
+                >
+                  <X style={{ width: 14, height: 14 }} />
+                </button>
+              </div>
+
+              <div
+                className="m-body"
+                style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
+              >
+                {/* 1. 特殊模式：AUTO 与 随机 */}
+                <div className="pl-picker-sec">
+                  <div className="pl-picker-title">
+                    <Sparkles style={{ width: 13, height: 13, color: 'var(--accent)' }} />
+                    默认与随机模式
+                  </div>
+                  <div
+                    className="pl-picker-grid"
+                    style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}
+                  >
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      className="pl-pick-card"
+                      onClick={() => appendPlanItem(FACE_WIRE_AUTO)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          appendPlanItem(FACE_WIRE_AUTO);
+                        }
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="pl-pick-play"
+                        title={isConnected ? '在实机上预览 AUTO（持续 10 秒）' : '请先连接实机'}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onPlayFaceWireId(FACE_WIRE_AUTO, 'AUTO');
+                        }}
+                      >
+                        <Play style={{ width: 9, height: 9, fill: 'currentColor' }} />
+                      </button>
+                      <Sparkles style={{ width: 16, height: 16, color: 'var(--accent)' }} />
+                      <b style={{ fontSize: 12.5 }}>AUTO</b>
+                      <span className="muted" style={{ fontSize: 10.5 }}>
+                        出厂默认节奏（待机/惊讶/随机）
+                      </span>
+                    </div>
+
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      className="pl-pick-card"
+                      onClick={() => appendPlanItem(FACE_WIRE_RANDOM)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          appendPlanItem(FACE_WIRE_RANDOM);
+                        }
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="pl-pick-play"
+                        title={isConnected ? '在实机上预览随机表情（持续 10 秒）' : '请先连接实机'}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onPlayFaceWireId(FACE_WIRE_RANDOM, '随机内置');
+                        }}
+                      >
+                        <Play style={{ width: 9, height: 9, fill: 'currentColor' }} />
+                      </button>
+                      <Shuffle style={{ width: 16, height: 16, color: '#58b4ff' }} />
+                      <b style={{ fontSize: 12.5 }}>随机内置</b>
+                      <span className="muted" style={{ fontSize: 10.5 }}>
+                        从内置表情池随机挑选 1 个
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. 内置动态表情（0x01xxxxxx） */}
+                <div className="pl-picker-sec">
+                  <div className="pl-picker-title">
+                    <Smile style={{ width: 13, height: 13, color: '#ffb020' }} />
+                    内置动态表情
+                    <span className="mono muted">×{builtinFaceItems.length}</span>
+                    <span className="muted" style={{ fontSize: 10.5, fontWeight: 500, marginLeft: 'auto' }}>
+                      点击卡片追加 · 点击右上角 ▶ 实机预览 10 秒
+                    </span>
+                  </div>
+                  <div className="pl-picker-grid">
+                    {builtinFaceItems.map((face) => {
+                      const zhLabel = formatBuiltinFaceLabel(face.key);
+                      return (
+                        <div
+                          key={face.wireId}
+                          role="button"
+                          tabIndex={0}
+                          className="pl-pick-card"
+                          onClick={() => appendPlanItem(face.wireId)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              appendPlanItem(face.wireId);
+                            }
+                          }}
+                          title={`点击追加 · 0x${face.wireId.toString(16).padStart(8, '0')} (${face.key})`}
+                        >
+                          <button
+                            type="button"
+                            className="pl-pick-play"
+                            title={
+                              isConnected
+                                ? `在实机上预览「${zhLabel}」（持续 10 秒）`
+                                : '请先连接实机'
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onPlayFaceWireId(face.wireId, zhLabel);
+                            }}
+                          >
+                            <Play style={{ width: 9, height: 9, fill: 'currentColor' }} />
+                          </button>
+                          <Smile style={{ width: 15, height: 15, color: '#ffb020' }} />
+                          <b style={{ fontSize: 12 }}>{zhLabel}</b>
+                          <span className="mono muted" style={{ fontSize: 9.5 }}>
+                            {face.key}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 2b. 内置动态图标（0x02xxxxxx，PROC 固件专属） */}
+                {builtinIconItems.length > 0 && (
+                  <div className="pl-picker-sec">
+                    <div className="pl-picker-title">
+                      <Shapes style={{ width: 13, height: 13, color: '#22b8cf' }} />
+                      内置动态图标
+                      <span className="mono muted">×{builtinIconItems.length}</span>
+                    </div>
+                    <div className="pl-picker-grid">
+                      {builtinIconItems.map((icon) => {
+                        const zhLabel = formatBuiltinFaceLabel(icon.key);
+                        return (
+                          <div
+                            key={icon.wireId}
+                            role="button"
+                            tabIndex={0}
+                            className="pl-pick-card"
+                            onClick={() => appendPlanItem(icon.wireId)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                appendPlanItem(icon.wireId);
+                              }
+                            }}
+                            title={`点击追加 · 0x${icon.wireId.toString(16).padStart(8, '0')} (${icon.key})`}
+                          >
+                            <button
+                              type="button"
+                              className="pl-pick-play"
+                              title={
+                                isConnected
+                                  ? `在实机上预览图标「${zhLabel}」（持续 10 秒）`
+                                  : '请先连接实机'
+                              }
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onPlayFaceWireId(icon.wireId, zhLabel);
+                              }}
+                            >
+                              <Play style={{ width: 9, height: 9, fill: 'currentColor' }} />
+                            </button>
+                            <Shapes style={{ width: 15, height: 15, color: '#22b8cf' }} />
+                            <b style={{ fontSize: 12 }}>{zhLabel}</b>
+                            <span className="mono muted" style={{ fontSize: 9.5 }}>
+                              {icon.key}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* 3. 回读与上传的图片 / GIF 槽位 */}
+                <div className="pl-picker-sec">
+                  <div className="pl-picker-title">
+                    <ImageIcon style={{ width: 13, height: 13, color: 'var(--accent)' }} />
+                    图片 / GIF 槽位
+                    <span className="mono muted">×{sgpkMediaEntries.length}</span>
+                  </div>
+                  {sgpkMediaEntries.length > 0 ? (
+                    <div className="pl-picker-grid">
+                      {sgpkMediaEntries.map(({ slot, idx }) => {
+                        const wireId = customWireIdFromSlotIndex(idx);
+                        const slotLabel = `槽位 #${String(idx + 1).padStart(2, '0')}`;
+                        return (
+                          <div
+                            key={idx}
+                            role="button"
+                            tabIndex={0}
+                            className="pl-pick-card media"
+                            onClick={() => appendPlanItem(wireId)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                appendPlanItem(wireId);
+                              }
+                            }}
+                            title={`点击追加 · ${slotLabel}${slot.name ? ` (${slot.name})` : ''}`}
+                          >
+                            <button
+                              type="button"
+                              className="pl-pick-play"
+                              title={
+                                isConnected
+                                  ? `在实机上播放${slotLabel}（持续 10 秒）`
+                                  : '请先连接实机'
+                              }
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onPlayFaceWireId(wireId, slotLabel);
+                              }}
+                            >
+                              <Play style={{ width: 9, height: 9, fill: 'currentColor' }} />
+                            </button>
+                            {slot.previewUrls?.[0] ? (
+                              <img
+                                src={slot.previewUrls[0]}
+                                alt={slot.name ?? slotLabel}
+                                style={{
+                                  width: '100%',
+                                  height: 52,
+                                  objectFit: 'contain',
+                                  imageRendering: 'pixelated',
+                                  borderRadius: 6,
+                                }}
+                              />
+                            ) : (
+                              <ImageIcon style={{ width: 18, height: 18, color: '#888' }} />
+                            )}
+                            <span
+                              className="mono"
+                              style={{ fontSize: 10, color: '#e7e7e8', fontWeight: 700 }}
+                            >
+                              #{String(idx + 1).padStart(2, '0')}
+                              {slot.gif
+                                ? ` · GIF (${slot.frames?.length ?? 1}帧)`
+                                : ' · 静图'}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div
+                      className="muted"
+                      style={{
+                        fontSize: 11.5,
+                        padding: '12px 14px',
+                        borderRadius: 10,
+                        border: '1px dashed var(--line-2)',
+                      }}
+                    >
+                      当前工作台暂无已上传或回读的 SGPK 图片/GIF 槽位。请先在上方「图片 / GIF 槽位」栏新增或连接实机回读。
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="m-foot">
+                <span className="muted" style={{ fontSize: 11.5, marginRight: 'auto' }}>
+                  可连续点击多项快速追加（满 {MINUTE_FACE_PLAN_MAX} 项自动关闭），支持重复选择
+                </span>
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  onClick={() => setPickerOpen(false)}
+                >
+                  完成
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

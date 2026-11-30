@@ -1,4 +1,6 @@
 import {
+  FACE_WIRE_AUTO,
+  MINUTE_FACE_PLAN_MAX,
   SFNT_TOTAL_BYTES,
   base64ToBytes,
   bytesToBase64,
@@ -40,6 +42,7 @@ export interface PbThemeV1Package {
     minuteFaceEnabled: boolean;
     minuteTriggerSecond: number;
     durationSeconds: number;
+    minuteFacePlan?: number[];
   };
   tags: {
     homeTags: number[];
@@ -122,6 +125,7 @@ export function buildPbThemeV1(params: {
       minuteFaceEnabled: config.minuteFaceEnabled,
       minuteTriggerSecond: config.minuteTriggerSecond,
       durationSeconds: config.durationSeconds,
+      minuteFacePlan: config.minuteFacePlan.slice(0, MINUTE_FACE_PLAN_MAX),
     },
     tags: {
       homeTags: config.homeTags,
@@ -218,6 +222,12 @@ export function parsePbThemeV1(rawText: string): {
     minuteFaceEnabled: pkg.clock.minuteFaceEnabled ?? base.minuteFaceEnabled,
     minuteTriggerSecond: pkg.clock.minuteTriggerSecond ?? base.minuteTriggerSecond,
     durationSeconds: pkg.clock.durationSeconds ?? base.durationSeconds,
+    minuteFacePlan:
+      Array.isArray(pkg.clock.minuteFacePlan) && pkg.clock.minuteFacePlan.length > 0
+        ? pkg.clock.minuteFacePlan
+            .slice(0, MINUTE_FACE_PLAN_MAX)
+            .map((id) => Number(id) >>> 0)
+        : [FACE_WIRE_AUTO],
     homeTags: pkg.tags?.homeTags ?? base.homeTags,
     tagColors:
       Array.isArray(pkg.tags?.tagColors) && pkg.tags.tagColors.length === 8

@@ -1,4 +1,8 @@
-import { BUILTIN_TAGS_FACTORY, type ClockColorMode } from '@peekbit/protocol';
+import {
+  BUILTIN_TAGS_FACTORY,
+  FACE_WIRE_AUTO,
+  type ClockColorMode,
+} from '@peekbit/protocol';
 
 export type PreviewScreenMode = 'home' | 'face' | 'agent';
 export type SpriteName = 'ghost' | 'heart' | 'invader' | 'mushroom' | 'cat' | 'star' | 'coffee';
@@ -54,6 +58,8 @@ export interface AppearanceConfig {
   minuteFaceEnabled: boolean;
   minuteTriggerSecond: number; // 0..59
   durationSeconds: number; // 1..60（60=常驻表情）
+  // 0x39 / 0x3A 持久化分钟表情播放列表（最多 10 项 wire_id，出厂默认为 [FACE_WIRE_AUTO]）
+  minuteFacePlan: number[];
 
   // 0x3B / 0x3C 时钟颜色配置（默认色 + 8 元素：时十, 时个, 冒号1, 分十, 分个, 冒号2, 秒十, 秒个）
   defaultColorHex: string;
@@ -159,6 +165,7 @@ export function buildDefaultAppearance(now: Date = new Date()): AppearanceConfig
     minuteFaceEnabled: true,
     minuteTriggerSecond: 10,
     durationSeconds: 15,
+    minuteFacePlan: [FACE_WIRE_AUTO],
 
     defaultColorHex: '#ffffff',
     clockColors: Array.from({ length: 8 }, () => ({

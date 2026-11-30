@@ -1,7 +1,9 @@
 import { BoardRegistry } from './boards/registry';
 import type { BoardManifest } from './boards/types';
 import {
+  FACE_WIRE_AUTO,
   buildBuzzerPlayPayload,
+  buildGetFaceCatalogPayload,
   buildHelloPayload,
   buildSetBrightnessPayload,
   buildSetBrightnessPreviewPayload,
@@ -11,6 +13,7 @@ import {
   buildSetDeviceSettingsPayload,
   buildSetFaceExtPayload,
   buildSetHomePayload,
+  buildSetMinuteFacePlanPayload,
   buildSetPersistTagPayload,
   buildSetTagColorProfilePayload,
   buildSetTimePayload,
@@ -24,7 +27,9 @@ import {
   parseGetClockColorProfileResponse,
   parseGetClockStyleResponse,
   parseGetDeviceSettingsResponse,
+  parseGetFaceCatalogResponse,
   parseGetFaceExtResponse,
+  parseGetMinuteFacePlanResponse,
   parseGetPersistTagsResponse,
   parseGetTagColorProfileResponse,
   parseHelloResponse,
@@ -36,8 +41,10 @@ import {
   type ClockStyleConfig,
   type DeviceCaps,
   type DeviceSettingsData,
+  type FaceCatalogItem,
   type FaceExtConfig,
   type HelloInfo,
+  type MinuteFacePlanData,
   type PersistTagsData,
   type TagColorProfileData,
   type Ufs2DeviceInfo,
@@ -103,10 +110,11 @@ export interface FlashProgress {
 }
 
 /**
- * 一次完整回读的实机全部持久化配置（0x37 + 0x3B + 0x50 + 0x52 + 0x54 + 0x58）
+ * 一次完整回读的实机全部持久化配置（0x37 + 0x39 + 0x3B + 0x50 + 0x52 + 0x54 + 0x58 + 0x5C）
  */
 export interface DeviceReadbackConfig {
   deviceSettings: DeviceSettingsData | null;
+  minuteFacePlan: MinuteFacePlanData | null;
   clockColorProfile: ClockColorProfileData | null;
   clockStyle: ClockStyleConfig | null;
   tagColorProfile: TagColorProfileData | null;
@@ -127,6 +135,9 @@ export interface SyncAppearancePayload {
   savedOrientation: number;
   durationSeconds: number;
   fontCrc?: number;
+  // 0x3A SET_MINUTE_FACE_PLAN（空数组或仅含单个 AUTO 时写入 count=0 恢复出厂默认）
+  minuteFacePlan?: number[];
+  facePackCrc?: number;
   // 0x3C SET_CLOCK_COLOR_PROFILE
   clockColors: Array<{ mode: ClockColorMode; topHex: string; bottomHex: string }>;
   // 0x51 SET_CLOCK_STYLE
@@ -298,6 +309,11 @@ export class PeekBitClient {
       UFW1_CMD.GET_DEVICE_SETTINGS,
       parseGetDeviceSettingsResponse,
     );
+    const minuteFacePlan = await safeRead(
+      (features & UFW1_FEATURES.THEME_SETTINGS) !== 0,
+      UFW1_CMD.GET_MINUTE_FACE_PLAN,
+      parseGetMinuteFacePlanResponse,
+    );
     const clockColorProfile = await safeRead(
       (features & UFW1_FEATURES.THEME_SETTINGS) !== 0,
       UFW1_CMD.GET_CLOCK_COLOR_PROFILE,
@@ -331,6 +347,7 @@ export class PeekBitClient {
 
     return {
       deviceSettings,
+      minuteFacePlan,
       clockColorProfile,
       clockStyle,
       tagColorProfile,
@@ -338,6 +355,49 @@ export class PeekBitClient {
       faceExt,
       persistTags,
     };
+  }
+
+  /**
+   * 0x41 GET_FACE_CATALOG：分页拉取设备全部可用表情与媒体目录（AUTO / 内置表情 / 已安装媒体槽）
+   */
+  async getFaceCatalog(): Promise<FaceCatalogItem[]> {
+    const all: FaceCatalogItem[] = [];
+    let cursor = 0;
+    for (let pageIdx = 0; pageIdx < 32; pageIdx++) {
+      const data = await this.sendChecked(
+        UFW1_CMD.GET_FACE_CATALOG,
+        buildGetFaceCatalogPayload(cursor),
+        2500,
+      );
+      const page = parseGetFaceCatalogResponse(data);
+      all.push(...page.entries);
+      if (page.nextCursor === 0xff || page.nextCursor <= cursor) {
+        break;
+      }
+      cursor = page.nextCursor;
+    }
+    return all;
+  }
+
+  /**
+   * 0x39 GET_MINUTE_FACE_PLAN：读取持久化分钟表情播放列表
+   */
+  async getMinuteFacePlan(): Promise<MinuteFacePlanData> {
+    const data = await this.sendChecked(UFW1_CMD.GET_MINUTE_FACE_PLAN, undefined, 2500);
+    return parseGetMinuteFacePlanResponse(data);
+  }
+
+  /**
+   * 0x3A SET_MINUTE_FACE_PLAN：写入并持久化分钟表情播放列表（空数组或仅含单个 AUTO 恢复出厂默认）
+   */
+  async setMinuteFacePlan(ids: number[], facePackCrc = 0): Promise<void> {
+    const normalized =
+      ids.length === 1 && (ids[0] >>> 0) === FACE_WIRE_AUTO ? [] : ids;
+    await this.sendChecked(
+      UFW1_CMD.SET_MINUTE_FACE_PLAN,
+      buildSetMinuteFacePlanPayload(normalized, facePackCrc),
+      3000,
+    );
   }
 
   /**
@@ -387,6 +447,10 @@ export class PeekBitClient {
         ),
         3000,
       );
+
+      if (config.minuteFacePlan !== undefined) {
+        await this.setMinuteFacePlan(config.minuteFacePlan, config.facePackCrc ?? 0);
+      }
     }
 
     if ((features & UFW1_FEATURES.CLOCK_CARD) !== 0) {
@@ -860,12 +924,12 @@ export class PeekBitClient {
   }
 
   /**
-   * 实机主动播放指定槽位并持续指定租约（默认 10 秒）：
-   * 优先使用 0x60 STATUS_SET (STANDBY=9, 无 TLV, leaseMs=10000) 精确控制 10s 租约，
+   * 实机主动播放指定 wire_id（内置表情 / AUTO / RANDOM / 自定义槽位）并持续指定租约（默认 10 秒）：
+   * 优先使用 0x60 STATUS_SET (STANDBY=9, 无 TLV, leaseMs=10000) 精确控制租约，
    * 若固件拒绝则自动回退至 0x43 FACE_PLAY。
    */
-  async playMediaSlot(slotIndex: number, leaseMs = 10000): Promise<void> {
-    const wireId = (0x03000001 + slotIndex) >>> 0;
+  async playFaceWireId(wireId: number, leaseMs = 10000): Promise<void> {
+    const u = wireId >>> 0;
     try {
       this.lastAgentEpoch = 1;
       this.lastAgentSeq = (this.lastAgentSeq + 1) & 0xffff || 1;
@@ -878,7 +942,7 @@ export class PeekBitClient {
         stateId: 9, // STANDBY（保持带表情时钟布局并按 leaseMs 定时退出，禁止 TLV）
         confidence: 100,
         faceRepeat: 1,
-        actionIds: [wireId],
+        actionIds: [u],
       });
       await this.sendChecked(UFW1_CMD.STATUS_SET, payload, 2500);
       return;
@@ -886,8 +950,16 @@ export class PeekBitClient {
       // 回退到 0x43 FACE_PLAY
     }
     const buf = new Uint8Array(4);
-    new DataView(buf.buffer).setUint32(0, wireId, true);
+    new DataView(buf.buffer).setUint32(0, u, true);
     await this.sendChecked(UFW1_CMD.FACE_PLAY, buf, 2000);
+  }
+
+  /**
+   * 实机主动播放指定自定义媒体槽位并持续指定租约（默认 10 秒）
+   */
+  async playMediaSlot(slotIndex: number, leaseMs = 10000): Promise<void> {
+    const wireId = (0x03000001 + slotIndex) >>> 0;
+    await this.playFaceWireId(wireId, leaseMs);
   }
 
   async flashUfs2(

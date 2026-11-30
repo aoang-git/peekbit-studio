@@ -3,11 +3,17 @@ import { Box, LogOut, Moon, Search, ShieldCheck, Sun, User } from 'lucide-react'
 import {
   BoardRegistry,
   computeSfntCrc32c,
+  customSlotIndexFromWireId,
+  customWireIdFromSlotIndex,
   decodeSgpkV3,
+  DEFAULT_BUILTIN_FACE_CATALOG,
   encodeSgpkV3,
+  FACE_WIRE_AUTO,
   FirmwareRegistry,
+  isCustomFaceWireId,
   SFNT_TOTAL_BYTES,
   type BoardManifest,
+  type FaceCatalogItem,
   type SgpkSlotInput,
 } from '@peekbit/protocol';
 import { CommunityPanel } from '@/features/community/CommunityPanel';
@@ -94,6 +100,9 @@ export function App() {
   const [fontSlots, setFontSlots] = useState<FontSlotItem[]>(INITIAL_FONT_SLOTS);
   const [activeFontSlot, setActiveFontSlot] = useState(0);
   const [mediaSlots, setMediaSlots] = useState<MediaSlotItem[]>(INITIAL_MEDIA_SLOTS);
+  const [builtinFaces, setBuiltinFaces] = useState<FaceCatalogItem[]>(() => [
+    ...DEFAULT_BUILTIN_FACE_CATALOG,
+  ]);
   const [syncStatusText, setSyncStatusText] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
 
@@ -198,6 +207,7 @@ export function App() {
     if (!readback) return;
     const {
       deviceSettings,
+      minuteFacePlan,
       clockColorProfile,
       clockStyle,
       tagColorProfile,
@@ -207,6 +217,7 @@ export function App() {
     } = readback;
     if (
       !deviceSettings &&
+      !minuteFacePlan &&
       !clockColorProfile &&
       !clockStyle &&
       !tagColorProfile &&
@@ -237,6 +248,11 @@ export function App() {
       durationSeconds: deviceSettings
         ? deviceSettings.durationSeconds
         : prev.durationSeconds,
+      minuteFacePlan: minuteFacePlan
+        ? minuteFacePlan.ids.length > 0
+          ? minuteFacePlan.ids
+          : [FACE_WIRE_AUTO]
+        : prev.minuteFacePlan,
       defaultColorHex: clockColorProfile
         ? clockColorProfile.defaultHex
         : deviceSettings
@@ -379,6 +395,17 @@ export function App() {
       setMediaSlots([]);
     }
 
+    // 同时查询 0x41 实机内置表情目录（供分钟播放列表选择器展示）
+    const catalog = await device.getFaceCatalog();
+    if (catalog && catalog.length > 0) {
+      const builtins = catalog.filter(
+        (item) => item.kind === 'builtin-face' || item.kind === 'builtin-icon',
+      );
+      if (builtins.length > 0) {
+        setBuiltinFaces(builtins);
+      }
+    }
+
     showToast('已从设备回读全部配置、自定义字库与媒体槽');
   };
 
@@ -492,8 +519,14 @@ export function App() {
         updatedParts.push('已清空媒体包');
       }
 
-      // 3. 写入全部语义显示配置
+      // 3. 写入全部语义显示配置（含 0x3A 持久化分钟播放列表，携带最新 SGPK CRC）
       setSyncStatusText('写入配置…');
+      const validCustomSlots = new Set(sgpkInputs.map((s) => s.slotIndex));
+      const sanitizedMinutePlan = config.minuteFacePlan.filter((id) => {
+        if (!isCustomFaceWireId(id)) return true;
+        const slotIdx = customSlotIndexFromWireId(id);
+        return slotIdx !== null && validCustomSlots.has(slotIdx);
+      });
       await device.syncAppearance({
         skin: activeFontSlot,
         homeTags: config.homeTags,
@@ -504,6 +537,9 @@ export function App() {
         savedOrientation: config.savedOrientation,
         durationSeconds: config.durationSeconds,
         fontCrc: fontSlots[activeFontSlot]?.crc32c ?? 0,
+        minuteFacePlan:
+          sanitizedMinutePlan.length > 0 ? sanitizedMinutePlan : [FACE_WIRE_AUTO],
+        facePackCrc: deviceMediaCrcRef.current ?? 0,
         clockColors: config.clockColors,
         cardEnabled: config.cardEnabled,
         cardBgHex: config.cardBgHex,
@@ -847,6 +883,19 @@ export function App() {
     }
   };
 
+  const handlePlayFaceWireId = async (wireId: number, label?: string) => {
+    try {
+      await device.playFaceWireId(wireId, 10000);
+      showToast(
+        label
+          ? `已在实机预览「${label}」（持续 10 秒）`
+          : '已在实机预览所选表情（持续 10 秒）',
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '实机预览失败');
+    }
+  };
+
   const handlePlayMediaSlot = async (slotIndex: number) => {
     try {
       await device.playMediaSlot(slotIndex);
@@ -871,6 +920,23 @@ export function App() {
       next.splice(toIndex, 0, moved);
       return next.map((item, idx) => ({ ...item, slotIndex: idx }));
     });
+    // 同步重映射分钟播放列表里的自定义槽位 wire_id，防止换序后错位
+    setConfig((prev) => ({
+      ...prev,
+      minuteFacePlan: prev.minuteFacePlan.map((id) => {
+        const idx = customSlotIndexFromWireId(id);
+        if (idx === null) return id;
+        let nextIdx = idx;
+        if (idx === fromIndex) {
+          nextIdx = toIndex;
+        } else if (fromIndex < toIndex && idx > fromIndex && idx <= toIndex) {
+          nextIdx = idx - 1;
+        } else if (fromIndex > toIndex && idx >= toIndex && idx < fromIndex) {
+          nextIdx = idx + 1;
+        }
+        return customWireIdFromSlotIndex(nextIdx);
+      }),
+    }));
     showToast(
       `已将槽位 #${String(fromIndex + 1).padStart(2, '0')} 移至 #${String(toIndex + 1).padStart(2, '0')}，点「一键写入」生效`,
     );
@@ -1024,6 +1090,7 @@ export function App() {
           fontSlots={fontSlots}
           activeFontSlot={activeFontSlot}
           mediaSlots={mediaSlots}
+          builtinFaces={builtinFaces}
           syncStatusText={syncStatusText}
           isConnected={isConnected}
           syncing={syncing}
@@ -1031,6 +1098,7 @@ export function App() {
           onSelectFontSlot={handleSelectFontSlot}
           onEditFontSlot={(idx) => setEditingFontIdx(idx)}
           onOpenSlotEditor={(idx) => setEditingSlotIdx(idx)}
+          onPlayFaceWireId={(wireId, label) => void handlePlayFaceWireId(wireId, label)}
           onPlayMediaSlot={(idx) => void handlePlayMediaSlot(idx)}
           onReorderMediaSlots={handleReorderMediaSlots}
           onPreviewBrightness={(pct) => void device.previewBrightness(pct)}
@@ -1118,7 +1186,25 @@ export function App() {
             });
           }}
           onClearSlot={(idx) => {
-            setMediaSlots((prev) => prev.filter((_, i) => i !== idx));
+            setMediaSlots((prev) =>
+              prev
+                .filter((_, i) => i !== idx)
+                .map((item, newIdx) => ({ ...item, slotIndex: newIdx })),
+            );
+            setConfig((prev) => {
+              const remapped = prev.minuteFacePlan
+                .map((id) => {
+                  const sIdx = customSlotIndexFromWireId(id);
+                  if (sIdx === null) return id;
+                  if (sIdx === idx) return null;
+                  return sIdx > idx ? customWireIdFromSlotIndex(sIdx - 1) : id;
+                })
+                .filter((v): v is number => v !== null);
+              return {
+                ...prev,
+                minuteFacePlan: remapped.length > 0 ? remapped : [FACE_WIRE_AUTO],
+              };
+            });
           }}
           onPlayOnDevice={(idx) => void handlePlayMediaSlot(idx)}
         />
