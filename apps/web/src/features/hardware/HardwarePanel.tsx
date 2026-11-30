@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import {
+  CheckCircle2,
   ChevronLeft,
+  Cpu,
   Download,
   RefreshCw,
   ShieldAlert,
@@ -103,6 +105,10 @@ export function HardwarePanel({
   const uiMeta = BoardRegistry.getUiMeta(selectedBoard);
   const isConnected = session.status === 'connected';
   const isBootloader = session.handshake?.isBootloader ?? false;
+  const detectedFwId = session.handshake?.detectedFirmwareId;
+  const hasMatchedFw =
+    Boolean(detectedFwId) &&
+    firmwares.some((f) => f.firmwareId === detectedFwId || f.id === detectedFwId);
 
   return (
     <section className="panel fw">
@@ -132,7 +138,7 @@ export function HardwarePanel({
           </button>
         </div>
 
-        <div className="scroll pad" style={{ paddingTop: 14 }}>
+        <div className="scroll pad fw-scroll-body">
           {isBootloader && (
             <div
               className="ufs2-drop"
@@ -158,82 +164,85 @@ export function HardwarePanel({
             </div>
           )}
 
+          <div className="fw-sec-head">
+            <Cpu style={{ width: 13, height: 13 }} />
+            <span>在线官方固件</span>
+            <em>{firmwares.length} 个可用</em>
+          </div>
+
           {firmwares.length > 0 ? (
-            <div className="fw-list">
+            <div className="fw-cards">
               {firmwares.map((fw, idx) => {
-                const isCurrent = idx === 0 && isConnected && !isBootloader;
+                const isCurrent =
+                  isConnected &&
+                  !isBootloader &&
+                  (hasMatchedFw
+                    ? fw.firmwareId === detectedFwId || fw.id === detectedFwId
+                    : idx === 0);
+                const sizeKb =
+                  fw.fileSize && fw.fileSize > 0
+                    ? `${(fw.fileSize / 1024).toFixed(0)} KB`
+                    : null;
+
                 return (
-                  <div key={fw.id} className={`fw-row${isCurrent ? ' current' : ''}`}>
-                    <span className="n" title={`${fw.name} (${fw.appId})`}>
-                      <span>{fw.name}</span>
-                      <span className="chip" style={{ fontSize: 10.5, padding: '1px 6px' }}>
-                        {fw.appId}
+                  <div
+                    key={fw.id}
+                    className={`fw-card${isCurrent ? ' current' : ''}`}
+                  >
+                    <div className="fw-card-top">
+                      <span className="fw-card-name" title={fw.name || fw.appId}>
+                        {fw.name || fw.appId}
                       </span>
-                      {fw.channel && (
-                        <span className="chip" style={{ fontSize: 10.5, padding: '1px 6px' }}>
-                          {fw.channel}
+                      <div className="fw-card-badges">
+                        {fw.channel && (
+                          <span className={`fw-ch ${fw.channel}`}>
+                            {fw.channel}
+                          </span>
+                        )}
+                        <span className="fw-ver">{fw.version}</span>
+                      </div>
+                    </div>
+
+                    {fw.summary && (
+                      <p className="fw-card-desc" title={fw.summary}>
+                        {fw.summary}
+                      </p>
+                    )}
+
+                    <div className="fw-card-foot">
+                      <div className="fw-card-meta">
+                        <span className="fw-appid" title={fw.appId}>
+                          {fw.appId}
                         </span>
-                      )}
-                      {isCurrent && <span className="fw-cur">当前</span>}
-                    </span>
-                    <span className="v">{fw.version}</span>
-                    <button
-                      className={`btn sm ${isCurrent ? '' : 'primary'}`}
-                      onClick={() => onFirmwarePlaceholderClick(fw)}
-                    >
-                      <Download className="ic" style={{ width: 14, height: 14 }} />
-                      {isCurrent ? '重新烧录' : '在线烧录'}
-                    </button>
+                        {sizeKb && <span className="fw-size">{sizeKb}</span>}
+                        {isCurrent && (
+                          <span className="fw-cur-pill">
+                            <CheckCircle2 style={{ width: 11, height: 11 }} />
+                            当前运行
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        className={`btn xs ${isCurrent ? '' : 'primary'}`}
+                        onClick={() => onFirmwarePlaceholderClick(fw)}
+                      >
+                        <Download className="ic" style={{ width: 12, height: 12 }} />
+                        {isCurrent ? '重新烧录' : '在线烧录'}
+                      </button>
+                    </div>
                   </div>
                 );
               })}
             </div>
           ) : (
-            <div className="fw-empty">暂无在线固件清单，可使用下方本地 .ufs2 刷入</div>
+            <div className="fw-empty">暂无在线固件清单，可使用底部本地 .ufs2 刷入</div>
           )}
+        </div>
 
-          <div
-            className={`ufs2-drop${dragOver ? ' drag' : ''}`}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOver(true);
-            }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragOver(false);
-              handleFileSelected(e.dataTransfer.files?.[0]);
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <Upload className="ic" style={{ color: 'var(--accent)', width: 18, height: 18 }} />
-              <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 700, fontSize: 13 }}>本地 .ufs2 签名固件刷入 / 救砖</div>
-                <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>
-                  拖拽 .ufs2 文件到此，或点击选择本地固件包（上限 {Math.round(selectedBoard.bootLayout.maxAppBytes / 1024)} KiB）
-                </div>
-              </div>
-              <button
-                className="btn sm"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                选择文件
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".ufs2"
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  handleFileSelected(e.target.files?.[0]);
-                  e.target.value = '';
-                }}
-              />
-            </div>
-          </div>
-
+        {/* 固定置底：刷机进度 + 本地 .ufs2 签名固件刷入 / 救砖 */}
+        <div className="fw-footer">
           {session.flashProgress && (
-            <div className="flash-progress">
+            <div className="flash-progress" style={{ marginTop: 0 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
                 <span>{session.flashProgress.message}</span>
                 <span className="mono">{session.flashProgress.percent}%</span>
@@ -259,6 +268,48 @@ export function HardwarePanel({
               )}
             </div>
           )}
+
+          <div
+            className={`ufs2-drop compact${dragOver ? ' drag' : ''}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              handleFileSelected(e.dataTransfer.files?.[0]);
+            }}
+          >
+            <div className="ufs2-row">
+              <div className="ufs2-ic">
+                <Upload style={{ width: 15, height: 15 }} />
+              </div>
+              <div className="ufs2-txt">
+                <div className="ufs2-title">本地 .ufs2 刷入 / 救砖</div>
+                <div className="ufs2-sub">
+                  拖拽或选择签名包 · 上限 {Math.round(selectedBoard.bootLayout.maxAppBytes / 1024)} KiB
+                </div>
+              </div>
+              <button
+                className="btn xs"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                选择文件
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".ufs2"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  handleFileSelected(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+          </div>
         </div>
       </div>
     </section>
