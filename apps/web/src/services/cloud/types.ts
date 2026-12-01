@@ -155,6 +155,21 @@ export interface AdminUserRecord {
   lastLoginAt: number | null;
 }
 
+export interface DownloadFileRecord {
+  id: number;
+  fileName: string;
+  description: string;
+  mimeType: string;
+  fileSha256: string;
+  fileSize: number;
+  downloadsCount: number;
+  sortOrder: number;
+  downloadUrl: string;
+  directDownloadPath: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 /**
  * 云端服务抽象层（ICloudProvider）
  */

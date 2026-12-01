@@ -22,7 +22,7 @@ import {
 import { CommunityPanel } from '@/features/community/CommunityPanel';
 import { ResourceConsole } from '@/features/console/ResourceConsole';
 import { HardwarePanel } from '@/features/hardware/HardwarePanel';
-import { AdminConsoleModal } from '@/features/modals/AdminConsoleModal';
+import { AdminConsoleModal, type AdminTab } from '@/features/modals/AdminConsoleModal';
 import { AuthModal } from '@/features/modals/AuthModal';
 import {
   DownloadsModal,
@@ -129,6 +129,7 @@ export function App() {
   const [shareOpen, setShareOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('firmwares');
   const [currentUser, setCurrentUser] = useState<CloudUser | null>(null);
   const [isCloudOffline, setIsCloudOffline] = useState(false);
   const [editingSlotIdx, setEditingSlotIdx] = useState<number | null>(null);
@@ -1391,7 +1392,10 @@ export function App() {
         {currentUser?.role === 'admin' && (
           <button
             className="btn sm"
-            onClick={() => setAdminOpen(true)}
+            onClick={() => {
+              setAdminInitialTab('firmwares');
+              setAdminOpen(true);
+            }}
             title="云端管理后台"
           >
             <ShieldCheck className="ic" />
@@ -1503,8 +1507,12 @@ export function App() {
       {/* 弹窗 */}
       <DownloadsModal
         open={downloadsOpen}
+        isAdmin={currentUser?.role === 'admin'}
         onClose={() => setDownloadsOpen(false)}
-        onPlaceholderClick={showToast}
+        onOpenAdminDownloads={() => {
+          setAdminInitialTab('downloads');
+          setAdminOpen(true);
+        }}
       />
 
       {selectedBoard && (
@@ -1544,6 +1552,7 @@ export function App() {
 
       <AdminConsoleModal
         open={adminOpen}
+        initialTab={adminInitialTab}
         onClose={() => setAdminOpen(false)}
         onChanged={() => {
           void refreshCommunity();

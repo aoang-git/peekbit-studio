@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Box,
   Check,
   Download,
-  Info,
   RotateCcw,
   ShieldCheck,
-  Terminal,
   Trash2,
   Upload,
   X,
@@ -21,6 +18,7 @@ import {
 } from '@peekbit/protocol';
 import { DeviceCase } from '@/components/DeviceCase';
 import { ScreenPreview } from '@/components/ScreenPreview';
+import { httpCloudProvider } from '@/services/cloud/httpProvider';
 import {
   loadLocalTtfFont,
   loadTtfFontBytes,
@@ -40,6 +38,7 @@ import type {
   CloudUser,
   CommunityHardwareTag,
   CommunityItemType,
+  DownloadFileRecord,
 } from '@/services/cloud/types';
 import type {
   AppearanceConfig,
@@ -57,17 +56,57 @@ const FONT_CHOICES = [
   { name: 'JetBrains Mono', ff: "'JetBrains Mono'", by: '等宽代码' },
 ];
 
+function formatDownloadSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function extractFileExtLabel(fileName: string): string {
+  const idx = fileName.lastIndexOf('.');
+  if (idx <= 0 || idx === fileName.length - 1) return 'FILE';
+  return fileName.slice(idx + 1, idx + 6).toUpperCase();
+}
+
 export function DownloadsModal({
   open,
+  isAdmin,
   onClose,
-  onPlaceholderClick,
+  onOpenAdminDownloads,
 }: {
   open: boolean;
+  isAdmin?: boolean;
   onClose: () => void;
-  onPlaceholderClick: (msg: string) => void;
+  onOpenAdminDownloads?: () => void;
 }) {
+  const [items, setItems] = useState<DownloadFileRecord[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setLoading(true);
+    setErrMsg(null);
+    void httpCloudProvider
+      .listDownloads()
+      .then((list) => {
+        if (!cancelled) setItems(list);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setErrMsg(err instanceof Error ? err.message : '加载资源列表失败');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
   if (!open) return null;
-  const barBoard = BoardRegistry.requireById('bar-279');
 
   return (
     <div
@@ -76,173 +115,136 @@ export function DownloadsModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal lg">
+      <div className="modal md">
         <div className="m-head">
           <div>
             <div className="eyebrow">Downloads</div>
-            <h3>资源下载 · 本地后台伴侣与 3D 外壳模型</h3>
+            <h3>资源下载</h3>
           </div>
-          <button className="btn icon" style={{ marginLeft: 'auto' }} onClick={onClose}>
+          {!loading && items.length > 0 && (
+            <span className="chip mono" style={{ marginLeft: 10 }}>
+              {items.length} 个文件
+            </span>
+          )}
+          {isAdmin && onOpenAdminDownloads && (
+            <button
+              type="button"
+              className="btn xs"
+              style={{ marginLeft: 'auto', marginRight: 8 }}
+              onClick={() => {
+                onClose();
+                onOpenAdminDownloads();
+              }}
+            >
+              <Upload style={{ width: 12, height: 12 }} />
+              管理文件
+            </button>
+          )}
+          <button
+            className="btn icon"
+            style={{ marginLeft: isAdmin && onOpenAdminDownloads ? 0 : 'auto' }}
+            onClick={onClose}
+          >
             <X className="ic" />
           </button>
         </div>
 
-        <div className="m-body" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-              padding: '11px 14px',
-              borderRadius: 12,
-              background: 'rgba(245,165,36,0.1)',
-              border: '1px solid rgba(245,165,36,0.28)',
-              fontSize: 12.5,
-            }}
-          >
-            <Info style={{ width: 16, height: 16, color: 'var(--warn)', flex: 'none' }} />
-            <span>
-              此处仅提供桌面端常驻后台与外壳 STL，不提供固件。固件请在左侧「01 · 硬件选择」中按设备型号刷入。
-            </span>
-          </div>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 340px',
-              gap: 20,
-              border: '1px solid var(--line)',
-              borderRadius: 16,
-              padding: 18,
-              background: 'var(--panel-2)',
-            }}
-          >
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div className="m-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {loading ? (
+            <div className="muted" style={{ textAlign: 'center', padding: '28px 0', fontSize: 13 }}>
+              正在加载文件列表…
+            </div>
+          ) : errMsg ? (
+            <div style={{ textAlign: 'center', padding: '28px 0', fontSize: 13, color: 'var(--danger)' }}>
+              {errMsg}
+            </div>
+          ) : items.length === 0 ? (
+            <div className="muted" style={{ textAlign: 'center', padding: '32px 0', fontSize: 13 }}>
+              暂无可下载文件
+            </div>
+          ) : (
+            items.map((item) => {
+              const ext = extractFileExtLabel(item.fileName);
+              const href = httpCloudProvider.getDownloadFileUrl(item);
+              return (
                 <div
+                  key={item.id}
                   style={{
-                    width: 46,
-                    height: 46,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 12,
+                    padding: '12px 14px',
                     borderRadius: 12,
-                    display: 'grid',
-                    placeItems: 'center',
-                    background: 'linear-gradient(140deg,#ff7a3f,#e43f0c)',
-                    color: '#fff',
+                    border: '1px solid var(--line)',
+                    background: 'var(--panel-2)',
                   }}
                 >
-                  <Terminal style={{ width: 22, height: 22 }} />
+                  <div
+                    className="mono"
+                    style={{
+                      minWidth: 44,
+                      height: 36,
+                      padding: '0 6px',
+                      borderRadius: 9,
+                      background: 'var(--accent-soft)',
+                      color: 'var(--accent)',
+                      border: '1px solid color-mix(in srgb, var(--accent) 32%, transparent)',
+                      display: 'grid',
+                      placeItems: 'center',
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      flex: 'none',
+                    }}
+                  >
+                    {ext}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
+                      className="mono"
+                      style={{
+                        fontWeight: 700,
+                        fontSize: 13.5,
+                        color: 'var(--text)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                      title={item.fileName}
+                    >
+                      {item.fileName}
+                    </div>
+                    {item.description && (
+                      <div
+                        style={{
+                          fontSize: 12,
+                          color: 'var(--text-2)',
+                          marginTop: 2,
+                          lineHeight: 1.45,
+                        }}
+                      >
+                        {item.description}
+                      </div>
+                    )}
+                  </div>
+                  <div
+                    className="mono muted"
+                    style={{ fontSize: 11.5, flex: 'none', textAlign: 'right' }}
+                  >
+                    {formatDownloadSize(item.fileSize)}
+                  </div>
+                  <a
+                    className="btn sm primary"
+                    href={href}
+                    download={item.fileName}
+                    style={{ textDecoration: 'none', flex: 'none' }}
+                  >
+                    <Download className="ic" style={{ width: 13, height: 13 }} />
+                    下载
+                  </a>
                 </div>
-                <div>
-                  <h4 className="mono" style={{ fontSize: 16 }}>
-                    PeekBit Daemon（Windows）
-                  </h4>
-                  <p className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                    .NET 10 轻量化常驻后台 · 规划于第二阶段发布
-                  </p>
-                </div>
-              </div>
-
-              <ul
-                style={{
-                  margin: '14px 0',
-                  padding: 0,
-                  listStyle: 'none',
-                  display: 'grid',
-                  gap: 8,
-                  fontSize: 12.5,
-                  color: 'var(--text-2)',
-                }}
-              >
-                <li style={{ display: 'flex', gap: 8 }}>
-                  <Check style={{ width: 15, height: 15, color: 'var(--ok)', flex: 'none' }} />
-                  消费 Agent_Status_Runtime SSE 与外部 PC 监控（LHM / AIDA64），实时推送小屏
-                </li>
-                <li style={{ display: 'flex', gap: 8 }}>
-                  <Check style={{ width: 15, height: 15, color: 'var(--ok)', flex: 'none' }} />
-                  提供 127.0.0.1:17307 本地桥接，网页端与常驻后台共享串口不冲突
-                </li>
-                <li style={{ display: 'flex', gap: 8 }}>
-                  <Check style={{ width: 15, height: 15, color: 'var(--ok)', flex: 'none' }} />
-                  USB 自动发现与休眠唤醒重连、开机自动校时
-                </li>
-              </ul>
-
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <button
-                  className="btn primary"
-                  onClick={() => onPlaceholderClick('PeekBit Daemon 将在第二阶段提供安装包下载')}
-                >
-                  <Download className="ic" />
-                  下载安装版（开发中）
-                </button>
-              </div>
-            </div>
-
-            <div
-              style={{
-                borderRadius: 14,
-                overflow: 'hidden',
-                background: '#15171b',
-                border: '1px solid #2a2e36',
-                padding: 12,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 10,
-                alignSelf: 'start',
-              }}
-            >
-              <div className="mono" style={{ fontSize: 11, color: '#9ca3af' }}>
-                PeekBit Daemon · 托盘推送预览
-              </div>
-              <div className="scr-frame bar">
-                <ScreenPreview
-                  board={barBoard}
-                  timeText="010715"
-                  modeOverride="agent"
-                  override={{ av: 'face' }}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
-            <Box style={{ width: 16, height: 16, color: 'var(--accent)' }} />
-            3D 打印外壳 STL（占位）
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
-            {[
-              { name: 'BAR 前壳 · 倒角款', file: 'bar_front_v3.stl', size: '1.2 MB' },
-              { name: 'BAR 后盖 · 卡扣', file: 'bar_back_v3.stl', size: '0.6 MB' },
-              { name: 'Mini 方壳', file: 'mini_case_v2.stl', size: '1.5 MB' },
-              { name: '桌面支架', file: 'desk_stand_v1.stl', size: '0.5 MB' },
-            ].map((stl) => (
-              <div
-                key={stl.file}
-                style={{
-                  border: '1px solid var(--line)',
-                  borderRadius: 12,
-                  padding: 12,
-                  background: 'var(--panel-2)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
-                }}
-              >
-                <div style={{ fontWeight: 700, fontSize: 13 }}>{stl.name}</div>
-                <div className="mono muted" style={{ fontSize: 11 }}>
-                  {stl.file} · {stl.size}
-                </div>
-                <button
-                  className="btn xs"
-                  style={{ marginTop: 6, alignSelf: 'flex-start' }}
-                  onClick={() => onPlaceholderClick(`STL 文件 ${stl.file} 暂为占位`)}
-                >
-                  <Download style={{ width: 12, height: 12 }} />
-                  下载
-                </button>
-              </div>
-            ))}
-          </div>
+              );
+            })
+          )}
         </div>
       </div>
     </div>

@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Box,
+  Check,
   Cpu,
   Eye,
   EyeOff,
   KeyRound,
+  Pencil,
   Plus,
   ShieldCheck,
   Star,
@@ -18,24 +21,33 @@ import type {
   AdminCommunityItemRecord,
   AdminFirmwareRecord,
   AdminUserRecord,
+  DownloadFileRecord,
   FirmwareAppRecord,
 } from '@/services/cloud/types';
 
-type AdminTab = 'firmwares' | 'community' | 'users';
+export type AdminTab = 'firmwares' | 'downloads' | 'community' | 'users';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 export function AdminConsoleModal({
   open,
+  initialTab,
   onClose,
   onChanged,
   onNotify,
 }: {
   open: boolean;
+  initialTab?: AdminTab;
   onClose: () => void;
   onChanged: () => void;
   onNotify: (msg: string) => void;
 }) {
   const boards = BoardRegistry.getAll();
-  const [tab, setTab] = useState<AdminTab>('firmwares');
+  const [tab, setTab] = useState<AdminTab>(initialTab ?? 'firmwares');
   const [selectedBoardId, setSelectedBoardId] = useState<string>(
     () => boards[0]?.boardId ?? 'bar-279',
   );
@@ -43,9 +55,22 @@ export function AdminConsoleModal({
 
   const [firmwareApps, setFirmwareApps] = useState<FirmwareAppRecord[]>([]);
   const [firmwares, setFirmwares] = useState<AdminFirmwareRecord[]>([]);
+  const [downloadFiles, setDownloadFiles] = useState<DownloadFileRecord[]>([]);
   const [communityItems, setCommunityItems] = useState<AdminCommunityItemRecord[]>([]);
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
   const [loading, setLoading] = useState(false);
+
+  // 资源下载上传与编辑表单
+  const [dlFile, setDlFile] = useState<File | null>(null);
+  const [dlFileName, setDlFileName] = useState('');
+  const [dlDescription, setDlDescription] = useState('');
+  const [dlUploading, setDlUploading] = useState(false);
+  const dlFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [editingDlId, setEditingDlId] = useState<number | null>(null);
+  const [editDlName, setEditDlName] = useState('');
+  const [editDlDesc, setEditDlDesc] = useState('');
+  const [editDlFile, setEditDlFile] = useState<File | null>(null);
+  const editDlFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // 新增固件形态表单
   const [showNewApp, setShowNewApp] = useState(false);
@@ -70,14 +95,16 @@ export function AdminConsoleModal({
   const refreshAll = async () => {
     setLoading(true);
     try {
-      const [appsList, fwList, cmList, userList] = await Promise.all([
+      const [appsList, fwList, dlList, cmList, userList] = await Promise.all([
         httpCloudProvider.adminListFirmwareApps(),
         httpCloudProvider.adminListFirmwares(),
+        httpCloudProvider.adminListDownloads().catch(() => [] as DownloadFileRecord[]),
         httpCloudProvider.adminListCommunityItems(),
         httpCloudProvider.adminListUsers(),
       ]);
       setFirmwareApps(appsList);
       setFirmwares(fwList);
+      setDownloadFiles(dlList);
       setCommunityItems(cmList);
       setUsers(userList);
     } catch (err) {
@@ -89,8 +116,9 @@ export function AdminConsoleModal({
 
   useEffect(() => {
     if (!open) return;
+    if (initialTab) setTab(initialTab);
     void refreshAll();
-  }, [open]);
+  }, [open, initialTab]);
 
   const appsForBoard = useMemo(
     () => firmwareApps.filter((a) => a.boardId === selectedBoardId),
@@ -179,6 +207,52 @@ export function AdminConsoleModal({
     }
   };
 
+  const handleUploadDownloadFile = async () => {
+    if (!dlFile) {
+      onNotify('请先选择要上传的文件');
+      return;
+    }
+    setDlUploading(true);
+    try {
+      const created = await httpCloudProvider.adminUploadDownload({
+        file: dlFile,
+        fileName: dlFileName.trim() || dlFile.name,
+        description: dlDescription.trim(),
+      });
+      onNotify(`已上传资源文件：${created.fileName}`);
+      setDlFile(null);
+      setDlFileName('');
+      setDlDescription('');
+      await refreshAll();
+      onChanged();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '资源文件上传失败');
+    } finally {
+      setDlUploading(false);
+    }
+  };
+
+  const handleSaveEditDownload = async (id: number) => {
+    if (!editDlName.trim()) {
+      onNotify('文件名不能为空');
+      return;
+    }
+    try {
+      await httpCloudProvider.adminUpdateDownload(id, {
+        file: editDlFile ?? undefined,
+        fileName: editDlName.trim(),
+        description: editDlDesc.trim(),
+      });
+      onNotify('资源文件已更新');
+      setEditingDlId(null);
+      setEditDlFile(null);
+      await refreshAll();
+      onChanged();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '更新资源文件失败');
+    }
+  };
+
   return (
     <div
       className="modal-wrap"
@@ -199,6 +273,13 @@ export function AdminConsoleModal({
             >
               <Cpu className="ic" style={{ width: 13, height: 13 }} />
               硬件与固件
+            </button>
+            <button
+              className={tab === 'downloads' ? 'active' : ''}
+              onClick={() => setTab('downloads')}
+            >
+              <Box className="ic" style={{ width: 13, height: 13 }} />
+              资源文件 ({downloadFiles.length})
             </button>
             <button
               className={tab === 'community' ? 'active' : ''}
@@ -497,6 +578,218 @@ export function AdminConsoleModal({
                 )}
               </div>
             </>
+          )}
+
+          {tab === 'downloads' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div
+                style={{
+                  border: '1px solid var(--line)',
+                  borderRadius: 12,
+                  padding: 14,
+                  background: 'var(--panel-2)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: 13 }}>上传资源下载文件</div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: 8 }}>
+                  <input
+                    className="input"
+                    placeholder="文件名（含后缀，如：外壳.stl）"
+                    value={dlFileName}
+                    onChange={(e) => setDlFileName(e.target.value)}
+                  />
+                  <input
+                    className="input"
+                    placeholder="文件说明（如：适用于3D打印加工的外壳模型）"
+                    value={dlDescription}
+                    onChange={(e) => setDlDescription(e.target.value)}
+                  />
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => dlFileInputRef.current?.click()}
+                  >
+                    <Upload className="ic" style={{ width: 13, height: 13 }} />
+                    {dlFile
+                      ? `${dlFile.name} (${formatBytes(dlFile.size)})`
+                      : '选择本地文件（上限 50 MB）'}
+                  </button>
+                  <input
+                    ref={dlFileInputRef}
+                    type="file"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0] ?? null;
+                      setDlFile(picked);
+                      if (picked && !dlFileName.trim()) {
+                        setDlFileName(picked.name);
+                      } else if (picked) {
+                        setDlFileName(picked.name);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn sm primary"
+                    style={{ marginLeft: 'auto' }}
+                    disabled={!dlFile || dlUploading}
+                    onClick={() => void handleUploadDownloadFile()}
+                  >
+                    <Plus className="ic" style={{ width: 13, height: 13 }} />
+                    {dlUploading ? '上传中…' : '上传文件'}
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {downloadFiles.length === 0 ? (
+                  <div className="muted" style={{ fontSize: 12.5, padding: 12 }}>
+                    暂无已上传的资源文件。
+                  </div>
+                ) : (
+                  downloadFiles.map((item) => {
+                    const isEditing = editingDlId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        style={{
+                          border: '1px solid var(--line)',
+                          borderRadius: 11,
+                          padding: '10px 12px',
+                          background: 'var(--panel-2)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        {isEditing ? (
+                          <>
+                            <div
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: '1fr 1.4fr',
+                                gap: 8,
+                              }}
+                            >
+                              <input
+                                className="input"
+                                placeholder="文件名（含后缀）"
+                                value={editDlName}
+                                onChange={(e) => setEditDlName(e.target.value)}
+                              />
+                              <input
+                                className="input"
+                                placeholder="文件说明"
+                                value={editDlDesc}
+                                onChange={(e) => setEditDlDesc(e.target.value)}
+                              />
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <button
+                                type="button"
+                                className="btn xs"
+                                onClick={() => editDlFileInputRef.current?.click()}
+                              >
+                                <Upload style={{ width: 12, height: 12 }} />
+                                {editDlFile
+                                  ? `替换文件：${editDlFile.name}`
+                                  : '可选：替换文件实体'}
+                              </button>
+                              <input
+                                ref={editDlFileInputRef}
+                                type="file"
+                                style={{ display: 'none' }}
+                                onChange={(e) => {
+                                  const picked = e.target.files?.[0] ?? null;
+                                  setEditDlFile(picked);
+                                  if (picked) setEditDlName(picked.name);
+                                  e.target.value = '';
+                                }}
+                              />
+                              <span className="spacer" />
+                              <button
+                                type="button"
+                                className="btn xs ghost"
+                                onClick={() => {
+                                  setEditingDlId(null);
+                                  setEditDlFile(null);
+                                }}
+                              >
+                                取消
+                              </button>
+                              <button
+                                type="button"
+                                className="btn xs primary"
+                                onClick={() => void handleSaveEditDownload(item.id)}
+                              >
+                                <Check style={{ width: 12, height: 12 }} />
+                                保存
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 8,
+                                  fontWeight: 700,
+                                  fontSize: 13,
+                                }}
+                              >
+                                <span className="mono">{item.fileName}</span>
+                                <span className="muted mono" style={{ fontSize: 11, fontWeight: 500 }}>
+                                  {formatBytes(item.fileSize)} · 下载 {item.downloadsCount} 次
+                                </span>
+                              </div>
+                              {item.description && (
+                                <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                                  {item.description}
+                                </div>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              className="btn xs"
+                              onClick={() => {
+                                setEditingDlId(item.id);
+                                setEditDlName(item.fileName);
+                                setEditDlDesc(item.description);
+                                setEditDlFile(null);
+                              }}
+                            >
+                              <Pencil style={{ width: 12, height: 12 }} />
+                              编辑
+                            </button>
+                            <button
+                              type="button"
+                              className="btn xs ghost"
+                              style={{ color: 'var(--danger)' }}
+                              onClick={async () => {
+                                await httpCloudProvider.adminDeleteDownload(item.id);
+                                onNotify(`已删除资源文件：${item.fileName}`);
+                                await refreshAll();
+                                onChanged();
+                              }}
+                            >
+                              <Trash2 style={{ width: 12, height: 12 }} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
           )}
 
           {tab === 'community' && (

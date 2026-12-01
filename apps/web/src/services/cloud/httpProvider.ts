@@ -7,6 +7,7 @@ import type {
   CommunityHardwareTag,
   CommunityItemType,
   CommunityPlaceholderItem,
+  DownloadFileRecord,
   FirmwareAppRecord,
   FirmwareCatalogItem,
   ICloudProvider,
@@ -457,6 +458,76 @@ export class HttpCloudProvider implements ICloudProvider {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     });
+  }
+
+  async listDownloads(): Promise<DownloadFileRecord[]> {
+    const data = await apiFetch<{ items: DownloadFileRecord[] }>('/v1/downloads');
+    return data.items;
+  }
+
+  getDownloadFileUrl(item: DownloadFileRecord): string {
+    const base = getCloudApiBase().replace(/\/+$/, '');
+    return `${base}${item.directDownloadPath}`;
+  }
+
+  async adminListDownloads(): Promise<DownloadFileRecord[]> {
+    const data = await apiFetch<{ items: DownloadFileRecord[] }>('/v1/admin/downloads');
+    return data.items;
+  }
+
+  async adminUploadDownload(payload: {
+    file: File;
+    fileName?: string;
+    description?: string;
+    sortOrder?: number;
+  }): Promise<DownloadFileRecord> {
+    const form = new FormData();
+    form.append('file', payload.file);
+    if (payload.fileName?.trim()) form.append('fileName', payload.fileName.trim());
+    if (payload.description !== undefined) form.append('description', payload.description.trim());
+    if (payload.sortOrder !== undefined) form.append('sortOrder', String(payload.sortOrder));
+    const data = await apiFetch<{ item: DownloadFileRecord }>('/v1/admin/downloads', {
+      method: 'POST',
+      body: form,
+    });
+    return data.item;
+  }
+
+  async adminUpdateDownload(
+    id: number,
+    payload: {
+      file?: File;
+      fileName?: string;
+      description?: string;
+      sortOrder?: number;
+    },
+  ): Promise<DownloadFileRecord> {
+    if (payload.file) {
+      const form = new FormData();
+      form.append('file', payload.file);
+      if (payload.fileName !== undefined) form.append('fileName', payload.fileName.trim());
+      if (payload.description !== undefined) form.append('description', payload.description.trim());
+      if (payload.sortOrder !== undefined) form.append('sortOrder', String(payload.sortOrder));
+      const data = await apiFetch<{ item: DownloadFileRecord }>(`/v1/admin/downloads/${id}`, {
+        method: 'PATCH',
+        body: form,
+      });
+      return data.item;
+    }
+    const data = await apiFetch<{ item: DownloadFileRecord }>(`/v1/admin/downloads/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileName: payload.fileName,
+        description: payload.description,
+        sortOrder: payload.sortOrder,
+      }),
+    });
+    return data.item;
+  }
+
+  async adminDeleteDownload(id: number): Promise<void> {
+    await apiFetch(`/v1/admin/downloads/${id}`, { method: 'DELETE' });
   }
 }
 
