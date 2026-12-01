@@ -6,26 +6,111 @@ import {
   encodeSgpkFrameRowRle,
   type SgpkSlotInput,
 } from '@peekbit/protocol';
+import type { MediaCropAspect } from '@/types/workbench';
 
 export interface DecodedSourceMedia {
   frames: HTMLCanvasElement[];
+  totalSourceFrames: number;
   naturalFps: number;
   isGif: boolean;
 }
 
-export interface QuantizeSlotOptions {
-  slotIndex: number;
-  fps: number;
+export interface CropFrameOptions {
+  cropAspect: MediaCropAspect;
+  zoom: number; // 1..4
+  panX: number; // viewport-normalized offset
+  panY: number; // viewport-normalized offset
   fitMode: 'contain' | 'cover';
   rotateDeg: 0 | 90 | 180 | 270;
-  dither: 'none' | 'floyd';
   brightnessOffset: number; // -40..40
+}
+
+export interface QuantizeSlotOptions extends CropFrameOptions {
+  slotIndex: number;
+  fps: number;
+  maxFrames?: number; // 1..32（抽帧控制写入体积）
+  dither: 'none' | 'floyd';
 }
 
 export interface QuantizedSlotResult {
   slot: SgpkSlotInput;
   previewUrls: string[];
   estimatedBytes: number;
+}
+
+export interface CropViewportRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export function getCropViewportRect(cropAspect: MediaCropAspect): CropViewportRect {
+  if (cropAspect === 'square') {
+    const side = Math.min(SGPK_WIDTH, SGPK_HEIGHT); // 91
+    return {
+      x: Math.floor((SGPK_WIDTH - side) / 2), // 17
+      y: Math.floor((SGPK_HEIGHT - side) / 2), // 0
+      w: side,
+      h: side,
+    };
+  }
+  return { x: 0, y: 0, w: SGPK_WIDTH, h: SGPK_HEIGHT };
+}
+
+export function sampleSourceFrames(
+  sourceFrames: HTMLCanvasElement[],
+  maxFrames?: number,
+): HTMLCanvasElement[] {
+  if (sourceFrames.length <= 1) return sourceFrames;
+  const limit = Math.max(1, Math.min(32, Math.round(maxFrames ?? sourceFrames.length)));
+  if (sourceFrames.length <= limit) return sourceFrames;
+  if (limit === 1) return [sourceFrames[0]];
+  const sampled: HTMLCanvasElement[] = [];
+  const step = sourceFrames.length / limit;
+  for (let i = 0; i < limit; i++) {
+    const idx = Math.min(sourceFrames.length - 1, Math.floor(i * step));
+    sampled.push(sourceFrames[idx]);
+  }
+  return sampled;
+}
+
+/**
+ * 将单帧源图按裁剪比例、缩放、平移与旋转绘制到 125×91 黑底画布
+ */
+export function drawCroppedFrameToSgpkCanvas(
+  ctx: CanvasRenderingContext2D,
+  src: HTMLCanvasElement,
+  opts: CropFrameOptions,
+): void {
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, SGPK_WIDTH, SGPK_HEIGHT);
+
+  const vp = getCropViewportRect(opts.cropAspect);
+  const rotated = opts.rotateDeg === 90 || opts.rotateDeg === 270;
+  const sw = rotated ? src.height : src.width;
+  const sh = rotated ? src.width : src.height;
+  const baseScale =
+    opts.fitMode === 'cover'
+      ? Math.max(vp.w / sw, vp.h / sh)
+      : Math.min(vp.w / sw, vp.h / sh);
+  const zoom = Math.max(1, Math.min(4, opts.zoom || 1));
+  const scale = baseScale * zoom;
+  const dw = src.width * scale;
+  const dh = src.height * scale;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(vp.x, vp.y, vp.w, vp.h);
+  ctx.clip();
+
+  ctx.translate(
+    vp.x + vp.w / 2 + (opts.panX || 0) * vp.w,
+    vp.y + vp.h / 2 + (opts.panY || 0) * vp.h,
+  );
+  ctx.rotate((opts.rotateDeg * Math.PI) / 180);
+  ctx.drawImage(src, -dw / 2, -dh / 2, dw, dh);
+  ctx.restore();
 }
 
 function rgb888ToRgb565(r: number, g: number, b: number): number {
@@ -40,13 +125,16 @@ function rgb565ToRgb888(c: number): [number, number, number] {
 }
 
 /**
- * 浏览器原生解码本地图片（PNG/JPG/WebP）或 GIF 动图（Chrome/Edge 原生 ImageDecoder API，零外部依赖）
+ * 从原始字节解码本地图片（PNG/JPG/WebP）或 GIF 动图（Chrome/Edge 原生 ImageDecoder API，零外部依赖）
  */
-export async function decodeImageOrGifFile(
-  file: File,
-  maxFrames = 24,
+export async function decodeImageOrGifBytes(
+  rawBytes: Uint8Array,
+  mimeType: string,
+  fileName: string,
+  decodeCap = 120,
 ): Promise<DecodedSourceMedia> {
-  const isGif = file.type === 'image/gif' || /\.gif$/i.test(file.name);
+  const isGif = mimeType === 'image/gif' || /\.gif$/i.test(fileName);
+  const arrayBuf = rawBytes.slice().buffer;
 
   if (isGif && typeof (globalThis as { ImageDecoder?: unknown }).ImageDecoder === 'function') {
     try {
@@ -67,12 +155,11 @@ export async function decodeImageOrGifFile(
         }
       ).ImageDecoder;
 
-      const buf = await file.arrayBuffer();
-      const decoder = new ImageDecoderCtor({ data: buf, type: 'image/gif' });
+      const decoder = new ImageDecoderCtor({ data: arrayBuf, type: 'image/gif' });
       await decoder.tracks.ready;
       const total = decoder.tracks.selectedTrack?.frameCount ?? 1;
-      const step = total > maxFrames ? total / maxFrames : 1;
-      const count = Math.min(total, maxFrames);
+      const step = total > decodeCap ? total / decodeCap : 1;
+      const count = Math.min(total, decodeCap);
 
       const frames: HTMLCanvasElement[] = [];
       let totalDurationUs = 0;
@@ -97,13 +184,19 @@ export async function decodeImageOrGifFile(
 
       const avgSec = totalDurationUs / 1_000_000 / Math.max(1, frames.length);
       const naturalFps = Math.max(1, Math.min(20, Math.round(1 / Math.max(0.05, avgSec))));
-      return { frames, naturalFps, isGif: frames.length > 1 };
+      return {
+        frames,
+        totalSourceFrames: total,
+        naturalFps,
+        isGif: frames.length > 1,
+      };
     } catch {
       // 回退为单帧静图加载
     }
   }
 
-  const bitmap = await createImageBitmap(file);
+  const blob = new Blob([arrayBuf], { type: mimeType || 'image/png' });
+  const bitmap = await createImageBitmap(blob);
   const c = document.createElement('canvas');
   c.width = bitmap.width;
   c.height = bitmap.height;
@@ -112,11 +205,24 @@ export async function decodeImageOrGifFile(
     ctx.drawImage(bitmap, 0, 0);
   }
   bitmap.close();
-  return { frames: [c], naturalFps: 0, isGif: false };
+  return { frames: [c], totalSourceFrames: 1, naturalFps: 0, isGif: false };
 }
 
 /**
- * 将源帧序列适配到 125×91 黑底画布，联合量化为 16 色 RGB565（索引 0 固定纯黑）
+ * 浏览器原生解码本地图片（PNG/JPG/WebP）或 GIF 动图文件
+ */
+export async function decodeImageOrGifFile(
+  file: File,
+  decodeCap = 120,
+): Promise<{ decoded: DecodedSourceMedia; rawBytes: Uint8Array; mimeType: string }> {
+  const rawBytes = new Uint8Array(await file.arrayBuffer());
+  const mimeType = file.type || (/\.gif$/i.test(file.name) ? 'image/gif' : 'image/png');
+  const decoded = await decodeImageOrGifBytes(rawBytes, mimeType, file.name, decodeCap);
+  return { decoded, rawBytes, mimeType };
+}
+
+/**
+ * 将源帧序列按裁剪与抽帧参数适配到 125×91 黑底画布，联合量化为 16 色 RGB565（索引 0 固定纯黑）
  */
 export function quantizeFramesToSgpkSlot(
   sourceFrames: HTMLCanvasElement[],
@@ -128,29 +234,12 @@ export function quantizeFramesToSgpkSlot(
   const ctx = workCanvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('无法创建 Canvas 上下文');
 
+  const sampledFrames = sampleSourceFrames(sourceFrames, opts.maxFrames);
   const frameRgbas: Uint8ClampedArray[] = [];
   const colorCounts = new Map<number, number>();
 
-  for (const src of sourceFrames) {
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, SGPK_WIDTH, SGPK_HEIGHT);
-
-    ctx.save();
-    ctx.translate(SGPK_WIDTH / 2, SGPK_HEIGHT / 2);
-    ctx.rotate((opts.rotateDeg * Math.PI) / 180);
-
-    const rotated = opts.rotateDeg === 90 || opts.rotateDeg === 270;
-    const sw = rotated ? src.height : src.width;
-    const sh = rotated ? src.width : src.height;
-    const scale =
-      opts.fitMode === 'cover'
-        ? Math.max(SGPK_WIDTH / sw, SGPK_HEIGHT / sh)
-        : Math.min(SGPK_WIDTH / sw, SGPK_HEIGHT / sh);
-
-    const dw = src.width * scale;
-    const dh = src.height * scale;
-    ctx.drawImage(src, -dw / 2, -dh / 2, dw, dh);
-    ctx.restore();
+  for (const src of sampledFrames) {
+    drawCroppedFrameToSgpkCanvas(ctx, src, opts);
 
     const img = ctx.getImageData(0, 0, SGPK_WIDTH, SGPK_HEIGHT).data;
     if (opts.brightnessOffset !== 0) {

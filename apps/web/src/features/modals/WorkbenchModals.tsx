@@ -4,6 +4,7 @@ import {
   Check,
   Download,
   Info,
+  RotateCcw,
   ShieldCheck,
   Terminal,
   Trash2,
@@ -14,18 +15,25 @@ import {
 import {
   BoardRegistry,
   SFNT_TOTAL_BYTES,
+  SGPK_HEIGHT,
+  SGPK_WIDTH,
   type BoardManifest,
 } from '@peekbit/protocol';
 import { DeviceCase } from '@/components/DeviceCase';
 import { ScreenPreview } from '@/components/ScreenPreview';
 import {
   loadLocalTtfFont,
+  loadTtfFontBytes,
   rasterizeFontToSfnt,
   type RasterizedSfntResult,
 } from '@/services/font/rasterizer';
 import {
+  decodeImageOrGifBytes,
   decodeImageOrGifFile,
+  drawCroppedFrameToSgpkCanvas,
+  getCropViewportRect,
   quantizeFramesToSgpkSlot,
+  sampleSourceFrames,
   type DecodedSourceMedia,
 } from '@/services/media/quantizer';
 import type {
@@ -33,7 +41,12 @@ import type {
   CommunityHardwareTag,
   CommunityItemType,
 } from '@/services/cloud/types';
-import type { AppearanceConfig, FontSlotItem, MediaSlotItem } from '@/types/workbench';
+import type {
+  AppearanceConfig,
+  FontSlotItem,
+  MediaCropAspect,
+  MediaSlotItem,
+} from '@/types/workbench';
 
 const FONT_CHOICES = [
   { name: 'Chakra Petch', ff: "'Chakra Petch'", by: '官方 · 默认' },
@@ -260,35 +273,93 @@ export function SlotEditorModal({
   onPlayOnDevice: (slotIndex: number) => void;
 }) {
   const [sourceMedia, setSourceMedia] = useState<DecodedSourceMedia | null>(null);
+  const [sourceFile, setSourceFile] = useState<{
+    fileName: string;
+    mimeType: string;
+    rawBytes: Uint8Array;
+  } | null>(null);
   const [sourceName, setSourceName] = useState<string>(slot?.name ?? '');
+  const [cropAspect, setCropAspect] = useState<MediaCropAspect>('full');
+  const [zoom, setZoom] = useState(1);
+  const [panX, setPanX] = useState(0);
+  const [panY, setPanY] = useState(0);
   const [fitMode, setFitMode] = useState<'contain' | 'cover'>('contain');
   const [rotateDeg, setRotateDeg] = useState<0 | 90 | 180 | 270>(0);
   const [dither, setDither] = useState<'none' | 'floyd'>('none');
   const [brightnessOffset, setBrightnessOffset] = useState(0);
+  const [maxFrames, setMaxFrames] = useState(16);
   const [fps, setFps] = useState(slot?.fps && slot.fps > 0 ? slot.fps : 8);
   const [frameCursor, setFrameCursor] = useState(0);
+  const [dragging, setDragging] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const dragOriginRef = useRef<{
+    clientX: number;
+    clientY: number;
+    panX: number;
+    panY: number;
+  } | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
+    const savedSource = slot?.source;
     setSourceMedia(null);
+    setSourceFile(
+      savedSource
+        ? {
+            fileName: savedSource.fileName,
+            mimeType: savedSource.mimeType,
+            rawBytes: savedSource.rawBytes,
+          }
+        : null,
+    );
     setSourceName(slot?.name ?? `槽位 #${String(slotIndex + 1).padStart(2, '0')}`);
-    setFitMode('contain');
-    setRotateDeg(0);
-    setDither('none');
-    setBrightnessOffset(0);
-    setFps(slot?.fps && slot.fps > 0 ? slot.fps : 8);
+    setCropAspect(savedSource?.params.cropAspect ?? 'full');
+    setZoom(savedSource?.params.zoom ?? 1);
+    setPanX(savedSource?.params.panX ?? 0);
+    setPanY(savedSource?.params.panY ?? 0);
+    setFitMode(savedSource?.params.fitMode ?? 'contain');
+    setRotateDeg(savedSource?.params.rotateDeg ?? 0);
+    setDither(savedSource?.params.dither ?? 'none');
+    setBrightnessOffset(savedSource?.params.brightnessOffset ?? 0);
+    setMaxFrames(savedSource?.params.maxFrames ?? 16);
+    setFps(savedSource?.params.fps ?? (slot?.fps && slot.fps > 0 ? slot.fps : 8));
     setFrameCursor(0);
+    setDragging(false);
     setErrMsg(null);
+
+    if (savedSource) {
+      void decodeImageOrGifBytes(
+        savedSource.rawBytes,
+        savedSource.mimeType,
+        savedSource.fileName,
+      )
+        .then((decoded) => {
+          if (!cancelled) setSourceMedia(decoded);
+        })
+        .catch(() => {
+          if (!cancelled) setErrMsg('原始素材解码失败，可重新导入文件');
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
   }, [open, slotIndex, slot]);
 
+  // 拖拽平移期间仅绘制实时预览帧，松手后立即执行 16 色量化以保证 60fps 流畅体验
   const quantized = useMemo(() => {
-    if (!open || !sourceMedia) return null;
+    if (!open || !sourceMedia || dragging) return null;
     try {
       return quantizeFramesToSgpkSlot(sourceMedia.frames, {
         slotIndex,
         fps,
+        maxFrames: sourceMedia.isGif ? maxFrames : 1,
+        cropAspect,
+        zoom,
+        panX,
+        panY,
         fitMode,
         rotateDeg,
         dither,
@@ -297,32 +368,102 @@ export function SlotEditorModal({
     } catch {
       return null;
     }
-  }, [open, sourceMedia, slotIndex, fps, fitMode, rotateDeg, dither, brightnessOffset]);
+  }, [
+    open,
+    sourceMedia,
+    dragging,
+    slotIndex,
+    fps,
+    maxFrames,
+    cropAspect,
+    zoom,
+    panX,
+    panY,
+    fitMode,
+    rotateDeg,
+    dither,
+    brightnessOffset,
+  ]);
 
-  const previewUrls = quantized?.previewUrls ?? slot?.previewUrls ?? [];
-  const activeFps = quantized ? quantized.slot.fps : (slot?.fps ?? 0);
+  const lastQuantizedRef = useRef<ReturnType<typeof quantizeFramesToSgpkSlot> | null>(null);
+  if (quantized) {
+    lastQuantizedRef.current = quantized;
+  } else if (!open || !sourceMedia) {
+    lastQuantizedRef.current = null;
+  }
+  const activeQuantized = quantized ?? lastQuantizedRef.current;
+
+  const previewUrls = activeQuantized?.previewUrls ?? slot?.previewUrls ?? [];
+  const activeFps = activeQuantized ? activeQuantized.slot.fps : (slot?.fps ?? 0);
+  const maxSelectableFrames = sourceMedia ? Math.min(32, Math.max(1, sourceMedia.frames.length)) : 1;
+  const effectiveMaxFrames = Math.min(maxFrames, maxSelectableFrames);
 
   useEffect(() => {
-    if (!open || previewUrls.length <= 1) return;
+    if (!open || !dragging || !sourceMedia || !liveCanvasRef.current) return;
+    const ctx = liveCanvasRef.current.getContext('2d');
+    if (!ctx) return;
+    const sampled = sampleSourceFrames(
+      sourceMedia.frames,
+      sourceMedia.isGif ? effectiveMaxFrames : 1,
+    );
+    const frame = sampled[frameCursor % Math.max(1, sampled.length)] ?? sourceMedia.frames[0];
+    if (!frame) return;
+    drawCroppedFrameToSgpkCanvas(ctx, frame, {
+      cropAspect,
+      zoom,
+      panX,
+      panY,
+      fitMode,
+      rotateDeg,
+      brightnessOffset,
+    });
+  }, [
+    open,
+    dragging,
+    sourceMedia,
+    effectiveMaxFrames,
+    frameCursor,
+    cropAspect,
+    zoom,
+    panX,
+    panY,
+    fitMode,
+    rotateDeg,
+    brightnessOffset,
+  ]);
+
+  useEffect(() => {
+    if (!open || previewUrls.length <= 1 || dragging) return;
     const ms = Math.max(50, Math.round(1000 / Math.max(1, activeFps || 8)));
     const id = window.setInterval(() => {
       setFrameCursor((c) => (c + 1) % previewUrls.length);
     }, ms);
     return () => window.clearInterval(id);
-  }, [open, previewUrls.length, activeFps]);
+  }, [open, previewUrls.length, activeFps, dragging]);
 
   if (!open) return null;
 
   const currentUrl = previewUrls[frameCursor % Math.max(1, previewUrls.length)];
+  const cropVp = getCropViewportRect(cropAspect);
+  const hasCropChanged = zoom !== 1 || panX !== 0 || panY !== 0;
 
   const handleLoadFile = async (file: File | undefined) => {
     if (!file) return;
     setErrMsg(null);
     try {
-      const decoded = await decodeImageOrGifFile(file, 24);
+      const { decoded, rawBytes, mimeType } = await decodeImageOrGifFile(file, 120);
       setSourceMedia(decoded);
+      setSourceFile({ fileName: file.name, mimeType, rawBytes });
       setSourceName(file.name.replace(/\.[^.]+$/, ''));
-      if (decoded.isGif) setFps(decoded.naturalFps);
+      setZoom(1);
+      setPanX(0);
+      setPanY(0);
+      if (decoded.isGif) {
+        setFps(decoded.naturalFps);
+        setMaxFrames(Math.min(16, decoded.frames.length));
+      } else {
+        setMaxFrames(1);
+      }
       setFrameCursor(0);
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : '图片/GIF 解码失败');
@@ -330,17 +471,36 @@ export function SlotEditorModal({
   };
 
   const handleSave = () => {
-    if (quantized) {
+    if (activeQuantized) {
       onSaveSlot(slotIndex, {
         kind: 'sgpk',
         slotIndex,
         name: sourceName,
-        fps: quantized.slot.fps,
-        paletteRgb565: quantized.slot.paletteRgb565,
-        frames: quantized.slot.frames,
-        previewUrls: quantized.previewUrls,
-        encodedBytes: quantized.estimatedBytes,
-        gif: quantized.slot.frames.length > 1,
+        fps: activeQuantized.slot.fps,
+        paletteRgb565: activeQuantized.slot.paletteRgb565,
+        frames: activeQuantized.slot.frames,
+        previewUrls: activeQuantized.previewUrls,
+        encodedBytes: activeQuantized.estimatedBytes,
+        gif: activeQuantized.slot.frames.length > 1,
+        source: sourceFile
+          ? {
+              fileName: sourceFile.fileName,
+              mimeType: sourceFile.mimeType,
+              rawBytes: sourceFile.rawBytes,
+              params: {
+                cropAspect,
+                zoom,
+                panX,
+                panY,
+                fitMode,
+                rotateDeg,
+                dither,
+                brightnessOffset,
+                maxFrames: sourceMedia?.isGif ? effectiveMaxFrames : 1,
+                fps,
+              },
+            }
+          : slot?.source,
       });
     }
     onClose();
@@ -362,14 +522,27 @@ export function SlotEditorModal({
               {previewUrls.length > 1 ? ` · GIF (${previewUrls.length} 帧)` : previewUrls.length === 1 ? ' · 静图' : ' · 空槽'}
             </h3>
           </div>
-          {(quantized?.estimatedBytes ?? slot?.encodedBytes) && (
-            <span className="chip mono" style={{ marginLeft: 'auto' }}>
-              ≈ {(((quantized?.estimatedBytes ?? slot?.encodedBytes) ?? 0) / 1024).toFixed(1)} KB
+          {sourceFile && (
+            <span className="chip" style={{ marginLeft: 'auto', fontSize: 11 }}>
+              含原始工程素材
+            </span>
+          )}
+          {(activeQuantized?.estimatedBytes ?? slot?.encodedBytes) && (
+            <span
+              className="chip mono"
+              style={{ marginLeft: sourceFile ? 8 : 'auto' }}
+            >
+              ≈ {(((activeQuantized?.estimatedBytes ?? slot?.encodedBytes) ?? 0) / 1024).toFixed(1)} KB
             </span>
           )}
           <button
             className="btn icon"
-            style={{ marginLeft: (quantized?.estimatedBytes ?? slot?.encodedBytes) ? 8 : 'auto' }}
+            style={{
+              marginLeft:
+                sourceFile || (activeQuantized?.estimatedBytes ?? slot?.encodedBytes)
+                  ? 8
+                  : 'auto',
+            }}
             onClick={onClose}
           >
             <X className="ic" />
@@ -378,10 +551,10 @@ export function SlotEditorModal({
 
         <div
           className="m-body"
-          style={{ display: 'grid', gridTemplateColumns: '1fr 310px', gap: 20 }}
+          style={{ display: 'grid', gridTemplateColumns: '1fr 324px', gap: 20 }}
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {/* 1:1 16 色量化画布预览 */}
+            {/* 1:1 16 色量化交互式裁剪画布预览 */}
             <div
               style={{
                 height: 250,
@@ -391,31 +564,151 @@ export function SlotEditorModal({
                 display: 'grid',
                 placeItems: 'center',
                 position: 'relative',
+                userSelect: 'none',
               }}
             >
-              {currentUrl ? (
-                <img
-                  src={currentUrl}
-                  alt={sourceName}
+              {currentUrl || sourceMedia ? (
+                <div
                   style={{
-                    width: 250,
-                    height: 182,
-                    imageRendering: 'pixelated',
+                    position: 'relative',
+                    width: SGPK_WIDTH * 2,
+                    height: SGPK_HEIGHT * 2,
                     borderRadius: 8,
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    display: 'block',
+                    overflow: 'hidden',
+                    border: '1px solid rgba(255,255,255,0.12)',
+                    cursor: sourceMedia ? (dragging ? 'grabbing' : 'grab') : 'default',
+                    touchAction: 'none',
                   }}
-                />
+                  onPointerDown={(e) => {
+                    if (!sourceMedia) return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    dragOriginRef.current = {
+                      clientX: e.clientX,
+                      clientY: e.clientY,
+                      panX,
+                      panY,
+                    };
+                    setDragging(true);
+                  }}
+                  onPointerMove={(e) => {
+                    if (!dragging || !dragOriginRef.current) return;
+                    const dx = e.clientX - dragOriginRef.current.clientX;
+                    const dy = e.clientY - dragOriginRef.current.clientY;
+                    const vpDispW = cropVp.w * 2;
+                    const vpDispH = cropVp.h * 2;
+                    const nextX = Math.max(-2, Math.min(2, dragOriginRef.current.panX + dx / vpDispW));
+                    const nextY = Math.max(-2, Math.min(2, dragOriginRef.current.panY + dy / vpDispH));
+                    setPanX(Number(nextX.toFixed(3)));
+                    setPanY(Number(nextY.toFixed(3)));
+                  }}
+                  onPointerUp={(e) => {
+                    if (!dragging) return;
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                    dragOriginRef.current = null;
+                    setDragging(false);
+                  }}
+                  onPointerCancel={() => {
+                    dragOriginRef.current = null;
+                    setDragging(false);
+                  }}
+                  onWheel={(e) => {
+                    if (!sourceMedia) return;
+                    e.preventDefault();
+                    const step = e.deltaY < 0 ? 0.15 : -0.15;
+                    setZoom((prev) => Number(Math.max(1, Math.min(4, prev + step)).toFixed(2)));
+                  }}
+                >
+                  {dragging ? (
+                    <canvas
+                      ref={liveCanvasRef}
+                      width={SGPK_WIDTH}
+                      height={SGPK_HEIGHT}
+                      style={{
+                        width: SGPK_WIDTH * 2,
+                        height: SGPK_HEIGHT * 2,
+                        imageRendering: 'pixelated',
+                        display: 'block',
+                      }}
+                    />
+                  ) : (
+                    currentUrl && (
+                      <img
+                        src={currentUrl}
+                        alt={sourceName}
+                        draggable={false}
+                        style={{
+                          width: SGPK_WIDTH * 2,
+                          height: SGPK_HEIGHT * 2,
+                          imageRendering: 'pixelated',
+                          display: 'block',
+                          pointerEvents: 'none',
+                        }}
+                      />
+                    )
+                  )}
+
+                  {/* 裁剪框遮罩与辅助线 */}
+                  {sourceMedia && cropAspect === 'square' && (
+                    <>
+                      <div
+                        style={{
+                          position: 'absolute',
+                          left: 0,
+                          top: 0,
+                          width: cropVp.x * 2,
+                          height: '100%',
+                          background: 'rgba(0, 0, 0, 0.52)',
+                          pointerEvents: 'none',
+                        }}
+                      />
+                      <div
+                        style={{
+                          position: 'absolute',
+                          right: 0,
+                          top: 0,
+                          width: (SGPK_WIDTH - cropVp.x - cropVp.w) * 2,
+                          height: '100%',
+                          background: 'rgba(0, 0, 0, 0.52)',
+                          pointerEvents: 'none',
+                        }}
+                      />
+                    </>
+                  )}
+                  {sourceMedia && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        left: cropVp.x * 2,
+                        top: cropVp.y * 2,
+                        width: cropVp.w * 2,
+                        height: cropVp.h * 2,
+                        border: '1.5px dashed rgba(255, 91, 28, 0.85)',
+                        boxSizing: 'border-box',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                  )}
+                </div>
               ) : (
                 <div className="muted" style={{ textAlign: 'center', fontSize: 13 }}>
                   拖入本地 PNG / JPG / GIF 开始制作 125×91 像素素材
                 </div>
               )}
+              {sourceMedia && (
+                <span
+                  className="muted"
+                  style={{ position: 'absolute', bottom: 8, left: 12, fontSize: 10.5 }}
+                >
+                  拖拽选区移动 · 滚轮缩放
+                </span>
+              )}
               <span
                 className="mono muted"
                 style={{ position: 'absolute', bottom: 8, right: 12, fontSize: 10.5 }}
               >
-                125 × 91 px · 16 色 RGB565
+                {cropAspect === 'square' ? '1:1 (91×91 居中)' : '125 × 91 px'} · 16 色 RGB565
               </span>
             </div>
 
@@ -514,6 +807,53 @@ export function SlotEditorModal({
             {/* 量化与画面微调参数 */}
             <div className="cfg" style={{ gap: 10 }}>
               <div className="cfg-row">
+                <span className="lb">裁剪比例</span>
+                <div className="seg full">
+                  <button
+                    className={cropAspect === 'full' ? 'active' : ''}
+                    onClick={() => setCropAspect('full')}
+                  >
+                    完整尺寸
+                  </button>
+                  <button
+                    className={cropAspect === 'square' ? 'active' : ''}
+                    onClick={() => setCropAspect('square')}
+                  >
+                    1:1
+                  </button>
+                </div>
+              </div>
+
+              <div className="cfg-row">
+                <label>缩放</label>
+                <input
+                  type="range"
+                  min={100}
+                  max={400}
+                  step={5}
+                  value={Math.round(zoom * 100)}
+                  disabled={!sourceMedia}
+                  onChange={(e) => setZoom(Number(e.target.value) / 100)}
+                />
+                <span className="val">{Math.round(zoom * 100)}%</span>
+                {hasCropChanged && (
+                  <button
+                    type="button"
+                    className="btn xs ghost"
+                    style={{ height: 22, padding: '0 6px', fontSize: 10.5 }}
+                    title="重置缩放与拖拽偏移"
+                    onClick={() => {
+                      setZoom(1);
+                      setPanX(0);
+                      setPanY(0);
+                    }}
+                  >
+                    <RotateCcw style={{ width: 11, height: 11 }} />
+                  </button>
+                )}
+              </div>
+
+              <div className="cfg-row">
                 <span className="lb">适配</span>
                 <div className="seg full">
                   <button
@@ -578,17 +918,43 @@ export function SlotEditorModal({
                 </span>
               </div>
 
-              {previewUrls.length > 1 && (
-                <div className="cfg-row">
-                  <label>GIF 帧率</label>
-                  <input
-                    type="range"
-                    min={1}
-                    max={20}
-                    value={fps}
-                    onChange={(e) => setFps(Number(e.target.value))}
-                  />
-                  <span className="val">{fps} fps</span>
+              {sourceMedia?.isGif && (
+                <>
+                  <div className="cfg-row">
+                    <label title="通过均匀抽帧直接减少写入 Flash 的体积">最大帧数</label>
+                    <input
+                      type="range"
+                      min={1}
+                      max={maxSelectableFrames}
+                      value={effectiveMaxFrames}
+                      onChange={(e) => {
+                        setMaxFrames(Number(e.target.value));
+                        setFrameCursor(0);
+                      }}
+                    />
+                    <span className="val mono">
+                      {effectiveMaxFrames}/{sourceMedia.totalSourceFrames}
+                    </span>
+                  </div>
+                  {effectiveMaxFrames > 1 && (
+                    <div className="cfg-row">
+                      <label title="控制动画播放速度，不影响 Flash 占用体积">播放帧率</label>
+                      <input
+                        type="range"
+                        min={1}
+                        max={20}
+                        value={fps}
+                        onChange={(e) => setFps(Number(e.target.value))}
+                      />
+                      <span className="val">{fps} fps</span>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {!sourceMedia && previewUrls.length > 1 && (
+                <div className="muted" style={{ fontSize: 11, lineHeight: 1.45 }}>
+                  当前为精简设备/社区资产（{previewUrls.length} 帧 · {activeFps} fps）。重新导入原图或原 GIF 后可裁剪选区与调节最大帧数。
                 </div>
               )}
             </div>
@@ -627,7 +993,7 @@ export function SlotEditorModal({
           </button>
           <button
             className="btn primary"
-            disabled={!quantized && !slot}
+            disabled={!activeQuantized && !slot}
             onClick={handleSave}
           >
             <Check className="ic" />
@@ -670,11 +1036,22 @@ export function FontTunerModal({
 }) {
   const [selectedFf, setSelectedFf] = useState(existingSlot?.ff || "'Orbitron'");
   const [customName, setCustomName] = useState(existingSlot?.name || 'Orbitron');
-  const [fontSize, setFontSize] = useState(74);
-  const [scaleX, setScaleX] = useState(1.0);
-  const [weight, setWeight] = useState(700);
-  const [offsetY, setOffsetY] = useState(2);
-  const [threshold, setThreshold] = useState(115);
+  const [fontSize, setFontSize] = useState(existingSlot?.source?.params.fontSize ?? 74);
+  const [scaleX, setScaleX] = useState(existingSlot?.source?.params.scaleX ?? 1.0);
+  const [weight, setWeight] = useState(existingSlot?.source?.params.weight ?? 700);
+  const [offsetY, setOffsetY] = useState(existingSlot?.source?.params.offsetY ?? 2);
+  const [threshold, setThreshold] = useState(existingSlot?.source?.params.threshold ?? 115);
+  const [rawFontFile, setRawFontFile] = useState<{
+    fileName: string;
+    rawBytes: Uint8Array;
+  } | null>(
+    existingSlot?.source?.rawBytes
+      ? {
+          fileName: existingSlot.source.fileName ?? `${existingSlot.name || 'font'}.ttf`,
+          rawBytes: existingSlot.source.rawBytes,
+        }
+      : null,
+  );
   const [dirty, setDirty] = useState(!existingSlot?.sfntBytes);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [busyPct, setBusyPct] = useState(0);
@@ -682,11 +1059,44 @@ export function FontTunerModal({
 
   useEffect(() => {
     if (!open) return;
-    setSelectedFf(existingSlot?.ff || "'Orbitron'");
+    let cancelled = false;
+    const savedSource = existingSlot?.source;
+    setSelectedFf(savedSource?.params.fontFamily || existingSlot?.ff || "'Orbitron'");
     setCustomName(existingSlot?.name || 'Orbitron');
+    setFontSize(savedSource?.params.fontSize ?? 74);
+    setScaleX(savedSource?.params.scaleX ?? 1.0);
+    setWeight(savedSource?.params.weight ?? 700);
+    setOffsetY(savedSource?.params.offsetY ?? 2);
+    setThreshold(savedSource?.params.threshold ?? 115);
+    setRawFontFile(
+      savedSource?.rawBytes
+        ? {
+            fileName: savedSource.fileName ?? `${existingSlot?.name || 'font'}.ttf`,
+            rawBytes: savedSource.rawBytes,
+          }
+        : null,
+    );
     setDirty(!existingSlot?.sfntBytes);
     setBusyMsg(null);
     setBusyPct(0);
+
+    if (savedSource?.rawBytes) {
+      void loadTtfFontBytes(
+        savedSource.rawBytes,
+        savedSource.fileName ?? `${existingSlot?.name || 'font'}.ttf`,
+      )
+        .then((loaded) => {
+          if (!cancelled) {
+            setSelectedFf(loaded.familyName);
+          }
+        })
+        .catch(() => {
+          // 忽略字体还原失败，保留已编码点阵
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
   }, [open, slotIndex, existingSlot]);
 
   const rasterized: RasterizedSfntResult | null = useMemo(() => {
@@ -731,6 +1141,7 @@ export function FontTunerModal({
       const loaded = await loadLocalTtfFont(file);
       setSelectedFf(loaded.familyName);
       setCustomName(loaded.displayName);
+      setRawFontFile({ fileName: loaded.fileName, rawBytes: loaded.rawBytes });
       setDirty(true);
     } catch (err) {
       setBusyMsg(err instanceof Error ? err.message : '字体文件加载失败');
@@ -747,6 +1158,18 @@ export function FontTunerModal({
       crc32c: rasterized.crc32c,
       previewStripUrl: rasterized.previewStripUrl,
       glyphUrls: rasterized.glyphUrls,
+      source: {
+        fileName: rawFontFile?.fileName,
+        rawBytes: rawFontFile?.rawBytes,
+        params: {
+          fontFamily: selectedFf,
+          fontSize,
+          scaleX,
+          weight,
+          offsetY,
+          threshold,
+        },
+      },
     };
   };
 
@@ -942,6 +1365,7 @@ export function FontTunerModal({
                   onClick={() => {
                     setSelectedFf(f.ff);
                     setCustomName(f.name);
+                    setRawFontFile(null);
                     setDirty(true);
                   }}
                   style={{

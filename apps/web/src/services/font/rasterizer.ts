@@ -25,20 +25,40 @@ export interface RasterizedSfntResult {
 let customFontCounter = 0;
 
 /**
+ * 从原始字节加载字体（用于本地可编辑工程还原）
+ */
+export async function loadTtfFontBytes(
+  rawBytes: Uint8Array,
+  fileName: string,
+): Promise<{
+  familyName: string;
+  displayName: string;
+}> {
+  customFontCounter += 1;
+  const familyName = `PeekBitCustomFont_${customFontCounter}`;
+  const face = new FontFace(familyName, rawBytes.slice().buffer);
+  await face.load();
+  document.fonts.add(face);
+  const displayName = fileName.replace(/\.(ttf|otf|woff2?)$/i, '');
+  return { familyName: `'${familyName}'`, displayName };
+}
+
+/**
  * 使用浏览器原生 FontFace API 加载本地 .ttf / .otf 字体文件，零外部依赖
  */
 export async function loadLocalTtfFont(file: File): Promise<{
   familyName: string;
   displayName: string;
+  rawBytes: Uint8Array;
+  fileName: string;
 }> {
-  const buffer = await file.arrayBuffer();
-  customFontCounter += 1;
-  const familyName = `PeekBitCustomFont_${customFontCounter}`;
-  const face = new FontFace(familyName, buffer);
-  await face.load();
-  document.fonts.add(face);
-  const displayName = file.name.replace(/\.(ttf|otf|woff2?)$/i, '');
-  return { familyName: `'${familyName}'`, displayName };
+  const rawBytes = new Uint8Array(await file.arrayBuffer());
+  const loaded = await loadTtfFontBytes(rawBytes, file.name);
+  return {
+    ...loaded,
+    rawBytes,
+    fileName: file.name,
+  };
 }
 
 /**

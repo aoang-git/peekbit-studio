@@ -15,9 +15,30 @@ import { renderSgpkSlotToUrls } from '@/services/media/quantizer';
 import {
   buildDefaultAppearance,
   type AppearanceConfig,
+  type EditableFontSource,
+  type EditableMediaSource,
   type FontSlotItem,
+  type FontTunerParams,
+  type MediaEditParams,
   type MediaSlotItem,
 } from '@/types/workbench';
+
+export interface PbThemeEditableProjectV1 {
+  version: 1;
+  fonts?: Array<{
+    slotIndex: 2 | 3;
+    fileName?: string;
+    rawB64?: string;
+    params: FontTunerParams;
+  }>;
+  media?: Array<{
+    slotIndex: number;
+    fileName: string;
+    mimeType: string;
+    rawB64: string;
+    params: MediaEditParams;
+  }>;
+}
 
 /**
  * 纯语义 .pbtheme v1 本地配置包（符合 peekbit-spec/contracts/RESOURCE_FORMATS.md 与 ADR-005）
@@ -73,6 +94,8 @@ export interface PbThemeV1Package {
     fontSlots: Array<{ builtin: boolean; name: string; ff: string }>;
     mediaSlots: MediaSlotItem[];
   };
+  /** 仅本地工程保存/导入携带的可二次编辑原始素材（原图/原 GIF/源字体与裁剪抽帧参数），不写入硬件也不上传社区 */
+  editableProject?: PbThemeEditableProjectV1;
 }
 
 export function buildPbThemeV1(params: {
@@ -84,19 +107,56 @@ export function buildPbThemeV1(params: {
   config: AppearanceConfig;
   fontSlots: FontSlotItem[];
   mediaSlots: MediaSlotItem[];
+  /** true = 导出本地可编辑工程包（保留原始素材与编辑参数）；false = 精简发布资产（默认） */
+  includeEditableSources?: boolean;
 }): PbThemeV1Package {
   const { config } = params;
   const sgpkInputs: SgpkSlotInput[] = [];
+  const editableMedia: NonNullable<PbThemeEditableProjectV1['media']> = [];
   params.mediaSlots.forEach((slot, idx) => {
     if (slot.kind === 'sgpk' && slot.paletteRgb565 && slot.frames && slot.frames.length > 0) {
+      const slotIndex = slot.slotIndex ?? idx;
       sgpkInputs.push({
-        slotIndex: slot.slotIndex ?? idx,
+        slotIndex,
         fps: slot.fps ?? 0,
         paletteRgb565: slot.paletteRgb565,
         frames: slot.frames,
       });
+      if (params.includeEditableSources && slot.source) {
+        editableMedia.push({
+          slotIndex,
+          fileName: slot.source.fileName,
+          mimeType: slot.source.mimeType,
+          rawB64: bytesToBase64(slot.source.rawBytes),
+          params: slot.source.params,
+        });
+      }
     }
   });
+
+  const editableFonts: NonNullable<PbThemeEditableProjectV1['fonts']> = [];
+  if (params.includeEditableSources) {
+    ([2, 3] as const).forEach((slotIndex) => {
+      const f = params.fontSlots[slotIndex];
+      if (f?.source) {
+        editableFonts.push({
+          slotIndex,
+          fileName: f.source.fileName,
+          rawB64: f.source.rawBytes ? bytesToBase64(f.source.rawBytes) : undefined,
+          params: f.source.params,
+        });
+      }
+    });
+  }
+
+  const editableProject: PbThemeEditableProjectV1 | undefined =
+    params.includeEditableSources && (editableFonts.length > 0 || editableMedia.length > 0)
+      ? {
+          version: 1,
+          fonts: editableFonts.length > 0 ? editableFonts : undefined,
+          media: editableMedia.length > 0 ? editableMedia : undefined,
+        }
+      : undefined;
   let facePackB64: string | undefined;
   if (sgpkInputs.length > 0) {
     try {
@@ -163,6 +223,7 @@ export function buildPbThemeV1(params: {
       })),
       mediaSlots: [],
     },
+    editableProject,
   };
 }
 
@@ -185,6 +246,7 @@ export function parsePbThemeV1(rawText: string): {
   config: AppearanceConfig;
   fontSlots?: FontSlotItem[];
   mediaSlots?: MediaSlotItem[];
+  editableSourceCount: number;
 } {
   let parsed: unknown;
   try {
@@ -274,15 +336,52 @@ export function parsePbThemeV1(rawText: string): {
     return { ...baseSlot };
   };
 
+  let editableSourceCount = 0;
+  const editableFontMap = new Map<number, EditableFontSource>();
+  const editableMediaMap = new Map<number, EditableMediaSource>();
+
+  if (pkg.editableProject?.version === 1) {
+    for (const ef of pkg.editableProject.fonts ?? []) {
+      try {
+        const rawBytes = ef.rawB64 ? base64ToBytes(ef.rawB64) : undefined;
+        editableFontMap.set(ef.slotIndex, {
+          fileName: ef.fileName,
+          rawBytes,
+          params: ef.params,
+        });
+        editableSourceCount += 1;
+      } catch {
+        // 忽略损坏的源字体数据
+      }
+    }
+    for (const em of pkg.editableProject.media ?? []) {
+      try {
+        if (!em.rawB64) continue;
+        editableMediaMap.set(em.slotIndex, {
+          fileName: em.fileName,
+          mimeType: em.mimeType,
+          rawBytes: base64ToBytes(em.rawB64),
+          params: em.params,
+        });
+        editableSourceCount += 1;
+      } catch {
+        // 忽略损坏的源媒体数据
+      }
+    }
+  }
+
   let restoredFontSlots: FontSlotItem[] | undefined;
   if (pkg.studioWorkspace?.fontSlots && pkg.studioWorkspace.fontSlots.length === 4) {
-    restoredFontSlots = pkg.studioWorkspace.fontSlots.map((s, idx) =>
-      idx === 2
-        ? hydrateFontSlot(s, pkg.fontPack)
-        : idx === 3
-          ? hydrateFontSlot(s, pkg.fontPack2)
-          : { ...s },
-    );
+    restoredFontSlots = pkg.studioWorkspace.fontSlots.map((s, idx) => {
+      const hydrated =
+        idx === 2
+          ? hydrateFontSlot(s, pkg.fontPack)
+          : idx === 3
+            ? hydrateFontSlot(s, pkg.fontPack2)
+            : { ...s };
+      const source = editableFontMap.get(idx);
+      return source ? { ...hydrated, source } : hydrated;
+    });
   }
 
   let restoredMediaSlots: MediaSlotItem[] | undefined;
@@ -290,17 +389,23 @@ export function parsePbThemeV1(rawText: string): {
     try {
       const body = base64ToBytes(pkg.facePack);
       const decoded = decodeSgpkV3(body);
-      restoredMediaSlots = decoded.map((s) => ({
-        kind: 'sgpk',
-        slotIndex: s.slotIndex,
-        name: `槽位 #${String(s.slotIndex + 1).padStart(2, '0')}`,
-        fps: s.fps,
-        paletteRgb565: s.paletteRgb565,
-        frames: s.frames,
-        previewUrls: renderSgpkSlotToUrls(s),
-        encodedBytes: s.encodedBytes,
-        gif: s.frames.length > 1,
-      }));
+      restoredMediaSlots = decoded.map((s) => {
+        const source = editableMediaMap.get(s.slotIndex);
+        return {
+          kind: 'sgpk',
+          slotIndex: s.slotIndex,
+          name: source
+            ? source.fileName.replace(/\.[^.]+$/, '')
+            : `槽位 #${String(s.slotIndex + 1).padStart(2, '0')}`,
+          fps: s.fps,
+          paletteRgb565: s.paletteRgb565,
+          frames: s.frames,
+          previewUrls: renderSgpkSlotToUrls(s),
+          encodedBytes: s.encodedBytes,
+          gif: s.frames.length > 1,
+          source,
+        };
+      });
     } catch {
       // 忽略损坏的 facePack
     }
@@ -311,5 +416,6 @@ export function parsePbThemeV1(rawText: string): {
     config,
     fontSlots: restoredFontSlots,
     mediaSlots: restoredMediaSlots,
+    editableSourceCount,
   };
 }

@@ -614,9 +614,16 @@ export function App() {
       config,
       fontSlots,
       mediaSlots,
+      includeEditableSources: true,
     });
     downloadPbThemeV1(pkg);
-    showToast(`已导出本地配置包：${pkg.title}.pbtheme`);
+    const rawCount =
+      (pkg.editableProject?.fonts?.length ?? 0) + (pkg.editableProject?.media?.length ?? 0);
+    showToast(
+      rawCount > 0
+        ? `已导出本地工程包：${pkg.title}.pbtheme（含 ${rawCount} 项可二次编辑原始素材）`
+        : `已导出本地配置包：${pkg.title}.pbtheme`,
+    );
   };
 
   const handleImportConfig = async (file: File) => {
@@ -627,7 +634,11 @@ export function App() {
       setActiveFontSlot(loaded.config.skin);
       if (loaded.fontSlots) setFontSlots(loaded.fontSlots);
       if (loaded.mediaSlots) setMediaSlots(loaded.mediaSlots);
-      showToast(`已载入本地配置「${loaded.pkg.title}」到本机配置区，可微调后一键写入`);
+      showToast(
+        loaded.editableSourceCount > 0
+          ? `已载入本地工程「${loaded.pkg.title}」（含 ${loaded.editableSourceCount} 项原始素材，可继续无损微调）`
+          : `已载入本地配置「${loaded.pkg.title}」到本机配置区，可微调后一键写入`,
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : '导入 .pbtheme 失败');
     }

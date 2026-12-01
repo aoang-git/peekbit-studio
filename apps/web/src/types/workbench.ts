@@ -96,6 +96,21 @@ export interface AppearanceConfig {
   fontA: string;
 }
 
+export interface FontTunerParams {
+  fontFamily: string;
+  fontSize: number;
+  scaleX: number;
+  weight: number;
+  offsetY: number;
+  threshold: number;
+}
+
+export interface EditableFontSource {
+  fileName?: string;
+  rawBytes?: Uint8Array;
+  params: FontTunerParams;
+}
+
 export interface FontSlotItem {
   builtin: boolean;
   name: string;
@@ -104,6 +119,30 @@ export interface FontSlotItem {
   crc32c?: number;
   previewStripUrl?: string;
   glyphUrls?: string[];
+  /** 本地可二次编辑原始工程源（仅本地保存/导入保留，不写入硬件或上传社区） */
+  source?: EditableFontSource;
+}
+
+export type MediaCropAspect = 'full' | 'square';
+
+export interface MediaEditParams {
+  cropAspect: MediaCropAspect;
+  zoom: number;
+  panX: number;
+  panY: number;
+  fitMode: 'contain' | 'cover';
+  rotateDeg: 0 | 90 | 180 | 270;
+  dither: 'none' | 'floyd';
+  brightnessOffset: number;
+  maxFrames: number;
+  fps: number;
+}
+
+export interface EditableMediaSource {
+  fileName: string;
+  mimeType: string;
+  rawBytes: Uint8Array;
+  params: MediaEditParams;
 }
 
 export interface MediaSlotItem {
@@ -120,6 +159,8 @@ export interface MediaSlotItem {
   gradient?: string;
   gif?: boolean;
   override?: Record<string, string>;
+  /** 本地可二次编辑原始工程源（仅本地保存/导入保留，不写入硬件或上传社区） */
+  source?: EditableMediaSource;
 }
 
 const CN = '〇一二三四五六七八九十';
