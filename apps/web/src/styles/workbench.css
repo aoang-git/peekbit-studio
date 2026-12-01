@@ -3315,3 +3315,112 @@ textarea:focus {
   align-items: center;
   gap: 8px;
 }
+
+/* ---------- 轻量引导气泡 ---------- */
+.guide-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.guide-bubble {
+  position: absolute;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line-2));
+  box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.35), 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  animation: guidePopIn 0.24s var(--ease);
+}
+
+.guide-bubble::after {
+  content: '';
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  background: inherit;
+  border-left: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line-2));
+  border-top: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line-2));
+}
+
+.guide-bubble.bottom {
+  top: calc(100% + 10px);
+  right: 0;
+}
+
+.guide-bubble.bottom::after {
+  top: -5px;
+  right: 24px;
+  transform: rotate(45deg);
+}
+
+.guide-bubble.top {
+  bottom: calc(100% + 11px);
+  left: 0;
+  max-width: 248px;
+  white-space: normal;
+}
+
+.guide-bubble.top::after {
+  bottom: -5px;
+  left: 26px;
+  transform: rotate(225deg);
+}
+
+.guide-bubble.accent {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+  box-shadow: 0 12px 26px -8px color-mix(in srgb, var(--accent) 65%, transparent);
+  animation: guidePopIn 0.24s var(--ease), guideFloat 2s ease-in-out 0.3s infinite;
+}
+
+.guide-bubble.accent::after {
+  border-color: var(--accent);
+}
+
+.guide-close {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  color: var(--muted);
+  flex: none;
+  transition: background 0.15s, color 0.15s;
+}
+
+.guide-close:hover {
+  background: var(--panel-3);
+  color: var(--text);
+}
+
+@keyframes guidePopIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes guideFloat {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}

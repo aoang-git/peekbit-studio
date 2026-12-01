@@ -248,17 +248,6 @@ export function AgentTickConfigPanel({
       ? config.clockColors[selectedElement]
       : config.clockColors[0];
 
-  const resolvePreviewColor = (idx: number): string => {
-    const e = config.clockColors[idx];
-    if (!e || e.mode === 0) {
-      return `linear-gradient(${config.defaultColorHex}, ${config.defaultColorHex})`;
-    }
-    if (e.mode === 1) {
-      return `linear-gradient(${e.topHex}, ${e.topHex})`;
-    }
-    return `linear-gradient(180deg, ${e.topHex}, ${e.bottomHex})`;
-  };
-
   const updateClockElements = (
     patch: Partial<{ mode: ClockColorMode; topHex: string; bottomHex: string }>,
   ) => {
@@ -295,21 +284,21 @@ export function AgentTickConfigPanel({
           <span className="muted">0x30 · 0x3C · 0x51</span>
         </h5>
 
-        {/* 可点击演示时钟：直接点选对应位，或点「全部」统一设置 */}
+        {/* 可点击时钟位选择器：固定高对比配色，不随颜色设定变色 */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: 4,
+            gap: 6,
             padding: '5px 6px',
             borderRadius: 10,
-            background: '#08090c',
+            background: 'var(--panel-3)',
             border: '1px solid var(--line-2)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 2, flex: 1, justifyContent: 'center' }}>
             {DEMO_CLOCK_CHARS.map((ch, idx) => {
-              const isSelected = selectedElement === -1 || selectedElement === idx;
+              const isAllSelected = selectedElement === -1;
               const isSingleSelected = selectedElement === idx;
               const isColon = ch === ':';
               return (
@@ -328,37 +317,33 @@ export function AgentTickConfigPanel({
                     fontWeight: 800,
                     fontSize: isColon ? 16 : 18,
                     lineHeight: 1,
+                    color: isSingleSelected
+                      ? '#fff'
+                      : isAllSelected
+                        ? 'var(--text)'
+                        : 'var(--text-2)',
                     background: isSingleSelected
-                      ? 'rgba(255, 91, 28, 0.22)'
-                      : isSelected
-                        ? 'rgba(255, 255, 255, 0.06)'
+                      ? 'var(--accent)'
+                      : isAllSelected
+                        ? 'var(--accent-soft)'
                         : 'transparent',
                     border: isSingleSelected
-                      ? '1.5px solid var(--accent)'
-                      : isSelected
-                        ? '1px solid rgba(255, 91, 28, 0.45)'
+                      ? '1px solid var(--accent)'
+                      : isAllSelected
+                        ? '1px solid color-mix(in srgb, var(--accent) 42%, transparent)'
                         : '1px solid transparent',
                     transition: '0.12s',
                   }}
                 >
-                  <span
-                    style={{
-                      backgroundImage: resolvePreviewColor(idx),
-                      WebkitBackgroundClip: 'text',
-                      backgroundClip: 'text',
-                      color: 'transparent',
-                    }}
-                  >
-                    {ch}
-                  </span>
+                  {ch}
                 </button>
               );
             })}
           </div>
           <button
             type="button"
-            className={`btn xs ${selectedElement === -1 ? 'primary' : 'ghost'}`}
-            style={{ height: 24, padding: '0 7px', fontSize: 10.5 }}
+            className={`btn xs ${selectedElement === -1 ? 'primary' : ''}`}
+            style={{ height: 24, padding: '0 8px', fontSize: 10.5, flex: 'none' }}
             onClick={() => setSelectedElement(-1)}
             title="同时选中全部 8 位统一配色"
           >
@@ -1036,7 +1021,7 @@ export function AgentTickConfigPanel({
             >
               {isDefaultAuto
                 ? '出厂默认 AUTO：点击「+」追加自定义图片/GIF 或内置表情，拖拽可排序。'
-                : '按列表顺序持久化轮播；单选 1 项 + 持续「常驻」可永久固定显示该项。'}
+                : '按列表顺序循环播放，静态图片播放1秒，GIF播放一轮，可以重复'}
             </div>
           </div>
         </div>

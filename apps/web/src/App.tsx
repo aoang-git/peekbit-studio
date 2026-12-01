@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, LogOut, Moon, Search, ShieldCheck, Sun, User } from 'lucide-react';
+import { Box, LogOut, Moon, Search, ShieldCheck, Sun, User, X } from 'lucide-react';
 import {
   BoardRegistry,
   computeSfntCrc32c,
@@ -84,6 +84,8 @@ const INITIAL_FONT_SLOTS: FontSlotItem[] = [
   { builtin: false, name: '', ff: '' },
 ];
 
+const DOWNLOADS_GUIDE_KEY = 'peekbit-studio:guide-downloads-seen';
+
 function formatNowHhmmss(): string {
   const d = new Date();
   return (
@@ -117,6 +119,13 @@ export function App() {
   const deviceMediaCrcRef = useRef<number | null>(null);
 
   const [downloadsOpen, setDownloadsOpen] = useState(false);
+  const [showDownloadsGuide, setShowDownloadsGuide] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(DOWNLOADS_GUIDE_KEY) !== '1';
+    } catch {
+      return false;
+    }
+  });
   const [shareOpen, setShareOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
@@ -135,6 +144,15 @@ export function App() {
     setToast(msg);
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
+  };
+
+  const dismissDownloadsGuide = () => {
+    setShowDownloadsGuide(false);
+    try {
+      localStorage.setItem(DOWNLOADS_GUIDE_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
   };
 
   const refreshCommunity = async () => {
@@ -1325,13 +1343,31 @@ export function App() {
           <kbd>/</kbd>
         </label>
 
-        <button
-          className="btn accent-line"
-          onClick={() => setDownloadsOpen(true)}
-        >
-          <Box className="ic" />
-          资源下载
-        </button>
+        <div className="guide-anchor">
+          <button
+            className="btn accent-line"
+            onClick={() => {
+              dismissDownloadsGuide();
+              setDownloadsOpen(true);
+            }}
+          >
+            <Box className="ic" />
+            资源下载
+          </button>
+          {showDownloadsGuide && (
+            <div className="guide-bubble bottom" role="status">
+              <span>可下载上位机、外壳模型等文件</span>
+              <button
+                type="button"
+                className="guide-close"
+                aria-label="关闭提示"
+                onClick={dismissDownloadsGuide}
+              >
+                <X style={{ width: 12, height: 12 }} />
+              </button>
+            </div>
+          )}
+        </div>
 
         <button
           className="btn icon"

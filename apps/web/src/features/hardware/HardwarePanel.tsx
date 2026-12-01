@@ -253,10 +253,15 @@ export function HardwarePanel({
               {session.waitingBootPort && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button className="btn sm primary" style={{ flex: 1 }} onClick={onConfirmBootPort}>
-                      <RefreshCw className="ic" style={{ width: 13, height: 13 }} />
-                      选择 Bootloader 串口
-                    </button>
+                    <div className="guide-anchor" style={{ flex: 1, display: 'flex' }}>
+                      <div className="guide-bubble top accent" role="status">
+                        <span>设备已进入 Bootloader，请点击此处选择串口继续烧录</span>
+                      </div>
+                      <button className="btn sm primary" style={{ flex: 1 }} onClick={onConfirmBootPort}>
+                        <RefreshCw className="ic" style={{ width: 13, height: 13 }} />
+                        选择 Bootloader 串口
+                      </button>
+                    </div>
                     <button className="btn sm ghost" onClick={onCancelBootPort}>
                       取消
                     </button>
