@@ -564,4 +564,14 @@ describe('BoardRegistry 与 UFS2 分片规则', () => {
     expect(parsedCat.entries[0].key).toBe('smile');
     expect(parsedCat.entries[0].kind).toBe('builtin-face');
   });
+
+  it('0x30 SET_TIME 载荷字节序应为 [year-2000, month, day, weekday(1..7), hour, min, sec, 0]', async () => {
+    const { buildSetTimePayload } = await import('../src/index');
+    // 2026-12-02 02:10:32（周三，weekday=3）
+    const d = new Date(2026, 11, 2, 2, 10, 32);
+    expect(buildSetTimePayload(d)).toEqual(new Uint8Array([26, 12, 2, 3, 2, 10, 32, 0]));
+    // 2026-12-06 23:59:58（周日，weekday=7）
+    const sun = new Date(2026, 11, 6, 23, 59, 58);
+    expect(buildSetTimePayload(sun)).toEqual(new Uint8Array([26, 12, 6, 7, 23, 59, 58, 0]));
+  });
 });

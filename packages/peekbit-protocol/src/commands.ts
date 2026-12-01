@@ -303,7 +303,7 @@ export function parseGetStatusResponse(data: Uint8Array): DeviceStatusV2 {
   };
 }
 
-/** 0x30 SET_TIME：8 B */
+/** 0x30 SET_TIME：8 B (year-2000, month, day, weekday 1..7, hour, min, sec, 0) */
 export function buildSetTimePayload(date: Date = new Date()): Uint8Array {
   const year = Math.max(0, Math.min(99, date.getFullYear() - 2000));
   const weekday = date.getDay() === 0 ? 7 : date.getDay();
@@ -311,10 +311,10 @@ export function buildSetTimePayload(date: Date = new Date()): Uint8Array {
     year,
     date.getMonth() + 1,
     date.getDate(),
+    weekday,
     date.getHours(),
     date.getMinutes(),
     date.getSeconds(),
-    weekday,
     0,
   ]);
 }
