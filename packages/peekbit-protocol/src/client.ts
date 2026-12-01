@@ -1002,22 +1002,22 @@ export class PeekBitClient {
         // 部分设备在收到 ENTER_BOOT 后会立即复位断开 USB，允许继续进入选口步骤
       }
 
-      if (this.transport.channel === 'webserial') {
+      if (this.transport.channel === 'webserial' || this.transport.channel === 'webusb') {
         await this.transport.disconnect();
         emit({
           stage: 'entering-boot',
           percent: 10,
-          message: '设备已重启进 Bootloader，正在尝试自动重连已授权串口…',
+          message: '设备已重启进 Bootloader，正在尝试自动重连已授权端口…',
         });
         const autoConnected = (await options.onAutoConnectBootloader?.()) ?? false;
         if (!autoConnected) {
           emit({
             stage: 'waiting-boot-port',
             percent: 12,
-            message: '设备已进入 USB Update（30 秒等待窗口），请点击下方按钮选择 Bootloader 串口',
+            message: '设备已进入 USB Update（30 秒等待窗口），请点击下方按钮选择 Bootloader 设备',
           });
           if (!options.onWaitBootloaderPort) {
-            throw new Error('Web Serial 模式需要二次选择 Bootloader 串口');
+            throw new Error('直连模式需要二次选择 Bootloader 设备');
           }
           await options.onWaitBootloaderPort();
         }

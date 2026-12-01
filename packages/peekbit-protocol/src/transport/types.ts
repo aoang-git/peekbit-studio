@@ -1,6 +1,6 @@
 import type { Ufw1ResponseFrame } from '../ufw1';
 
-export type TransportChannel = 'bridge' | 'webserial' | 'none';
+export type TransportChannel = 'bridge' | 'webserial' | 'webusb' | 'none';
 
 export interface TransportPortMeta {
   channel: TransportChannel;

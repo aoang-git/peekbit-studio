@@ -4,6 +4,7 @@ import {
   PeekBitClient,
   UFW1_FEATURES,
   WebSerialTransport,
+  WebUsbCdcTransport,
   probeLocalBridge,
   type AgentPreviewOptions,
   type BoardManifest,
@@ -18,6 +19,27 @@ import {
   type SyncAppearancePayload,
   type TransportChannel,
 } from '@peekbit/protocol';
+
+type DirectBrowserTransport = WebSerialTransport | WebUsbCdcTransport;
+
+function createDirectBrowserTransport(): DirectBrowserTransport | null {
+  if (WebSerialTransport.isSupported()) {
+    return new WebSerialTransport();
+  }
+  if (WebUsbCdcTransport.isSupported()) {
+    return new WebUsbCdcTransport();
+  }
+  return null;
+}
+
+function isDirectBrowserTransport(
+  transport: IPeekBitTransport | null,
+): transport is DirectBrowserTransport {
+  return (
+    transport instanceof WebSerialTransport ||
+    transport instanceof WebUsbCdcTransport
+  );
+}
 
 export interface DeviceSessionState {
   status: 'disconnected' | 'connecting' | 'connected' | 'error';
@@ -121,31 +143,31 @@ export function useDeviceSession() {
   );
 
   /**
-   * 静默自动重连已授权串口（不弹出浏览器选口框），用于重启回 App 或取消烧录后的恢复
+   * 静默自动重连已授权串口/USB（不弹出浏览器选口框），用于重启回 App 或取消烧录后的恢复
    */
   const tryAutoReconnect = useCallback(
     async (
       filter?: { usbVendorId?: number; usbProductId?: number },
       waitMs = 0,
     ): Promise<HandshakeResult | null> => {
-      if (!WebSerialTransport.isSupported()) return null;
-      const ws = new WebSerialTransport();
+      const direct = createDirectBrowserTransport();
+      if (!direct) return null;
       const meta =
         waitMs > 0 && filter
-          ? await ws.waitForAuthorizedPort(filter, waitMs)
-          : await ws.connectAuthorized(filter);
+          ? await direct.waitForAuthorizedPort(filter, waitMs)
+          : await direct.connectAuthorized(filter);
       if (!meta) return null;
-      if (transportRef.current && transportRef.current !== ws) {
+      if (transportRef.current && transportRef.current !== direct) {
         await transportRef.current.disconnect().catch(() => {});
       }
-      return finalizeConnectedTransport(ws, meta);
+      return finalizeConnectedTransport(direct, meta);
     },
     [finalizeConnectedTransport],
   );
 
   /**
-   * 双通道连接：优先探测 peekbit-daemon 本地桥接，不在线则降级为 Web Serial 直连
-   * @param preferAuthorized 为 true 时优先静默连接已授权串口，无已授权设备再弹出选择框
+   * 多通道连接：优先探测 peekbit-daemon 本地桥接，不在线则降级为 Web Serial（桌面）或 WebUSB CDC-ACM（Android Chrome）
+   * @param preferAuthorized 为 true 时优先静默连接已授权设备，无已授权设备再弹出选择框
    */
   const connect = useCallback(
     async (preferAuthorized = false): Promise<HandshakeResult | null> => {
@@ -169,23 +191,23 @@ export function useDeviceSession() {
           transport = new LocalBridgeTransport();
           meta = await transport.connect();
         } else {
-          if (!WebSerialTransport.isSupported()) {
+          const directTransport = createDirectBrowserTransport();
+          if (!directTransport) {
             setState((prev) => ({
               ...prev,
               status: 'disconnected',
               channel: 'none',
-              statusText: '当前浏览器不支持 Web Serial（请使用 Chrome / Edge）',
-              errorText: '浏览器不支持 Web Serial',
+              statusText: '当前浏览器不支持 Web Serial / WebUSB（请使用桌面 Chrome / Edge 或 Android Chrome）',
+              errorText: '浏览器不支持 Web Serial / WebUSB',
             }));
             return null;
           }
-          const wsTransport = new WebSerialTransport();
-          transport = wsTransport;
+          transport = directTransport;
           if (preferAuthorized) {
-            meta = await wsTransport.connectAuthorized();
+            meta = await directTransport.connectAuthorized();
           }
           if (!meta) {
-            meta = await wsTransport.connect();
+            meta = await directTransport.connect();
           }
         }
 
@@ -263,7 +285,7 @@ export function useDeviceSession() {
           },
           onAutoConnectBootloader: async () => {
             const transport = transportRef.current;
-            if (!(transport instanceof WebSerialTransport)) return false;
+            if (!isDirectBrowserTransport(transport)) return false;
             const meta = await transport.waitForAuthorizedPort(
               { usbVendorId: vid, usbProductId: bootPid },
               3500,
@@ -278,7 +300,10 @@ export function useDeviceSession() {
         });
 
         // 烧录完成后设备会重启回 App，自动释放旧 Bootloader 句柄并静默回连新固件
-        if (transportRef.current?.channel === 'webserial') {
+        if (
+          transportRef.current?.channel === 'webserial' ||
+          transportRef.current?.channel === 'webusb'
+        ) {
           await transportRef.current.disconnect().catch(() => {});
           await new Promise((r) => setTimeout(r, 900));
           await tryAutoReconnect({ usbVendorId: vid, usbProductId: appPid }, 5000);
@@ -321,7 +346,10 @@ export function useDeviceSession() {
       } catch {
         // 部分设备收到 RUN_APP 后立即跳转断开串口
       }
-      if (transportRef.current?.channel === 'webserial') {
+      if (
+        transportRef.current?.channel === 'webserial' ||
+        transportRef.current?.channel === 'webusb'
+      ) {
         await transportRef.current.disconnect().catch(() => {});
         await new Promise((r) => setTimeout(r, 900));
         await tryAutoReconnect({ usbVendorId: vid, usbProductId: appPid }, 4500);

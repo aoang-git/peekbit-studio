@@ -10,5 +10,6 @@ export * from './sgpk';
 export * from './commands';
 export * from './transport/types';
 export * from './transport/webserial';
+export * from './transport/webusb-cdc';
 export * from './transport/bridge';
 export * from './client';
