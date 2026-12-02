@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  LocalBridgeTransport,
   PeekBitClient,
   UFW1_FEATURES,
   WebSerialTransport,
   WebUsbCdcTransport,
-  probeLocalBridge,
   type AgentPreviewOptions,
   type BoardManifest,
   type BuzzerStepInput,
@@ -57,6 +55,53 @@ function parseHexId(hex: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+const DAEMON_BRIDGE_BASE = 'http://127.0.0.1:17307';
+const DAEMON_YIELD_TTL_MS = 15_000;
+const DAEMON_YIELD_RENEW_MS = 5_000;
+const STUDIO_CLIENT_ID = `studio-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+async function requestDaemonSerialYield(ttlMs = DAEMON_YIELD_TTL_MS): Promise<{
+  ok: boolean;
+  releasedPort: string | null;
+}> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 500);
+  try {
+    const res = await fetch(`${DAEMON_BRIDGE_BASE}/v1/serial/yield`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientId: STUDIO_CLIENT_ID, ttlMs }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return { ok: false, releasedPort: null };
+    const data = (await res.json()) as { ok?: boolean; releasedPort?: string | null };
+    return { ok: Boolean(data.ok), releasedPort: data.releasedPort ?? null };
+  } catch {
+    return { ok: false, releasedPort: null };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+function releaseDaemonSerialYield(useBeacon = false): void {
+  const payload = JSON.stringify({ clientId: STUDIO_CLIENT_ID });
+  const url = `${DAEMON_BRIDGE_BASE}/v1/serial/release`;
+  if (useBeacon && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+    try {
+      navigator.sendBeacon(url, new Blob([payload], { type: 'text/plain;charset=UTF-8' }));
+      return;
+    } catch {
+      // fall through to fetch
+    }
+  }
+  void fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: payload,
+    keepalive: true,
+  }).catch(() => {});
+}
+
 export function useDeviceSession() {
   const transportRef = useRef<IPeekBitTransport | null>(null);
   const clientRef = useRef<PeekBitClient | null>(null);
@@ -87,12 +132,51 @@ export function useDeviceSession() {
     return () => window.clearInterval(timer);
   }, [state.status, state.handshake?.isBootloader]);
 
+  const daemonYieldActiveRef = useRef(false);
+  const daemonYieldTimerRef = useRef<number | null>(null);
+
+  const stopDaemonYieldLease = useCallback((notifyRelease: boolean, useBeacon = false) => {
+    if (daemonYieldTimerRef.current !== null) {
+      window.clearInterval(daemonYieldTimerRef.current);
+      daemonYieldTimerRef.current = null;
+    }
+    if (daemonYieldActiveRef.current) {
+      daemonYieldActiveRef.current = false;
+      if (notifyRelease) {
+        releaseDaemonSerialYield(useBeacon);
+      }
+    }
+  }, []);
+
+  const startDaemonYieldRenew = useCallback(() => {
+    daemonYieldActiveRef.current = true;
+    if (daemonYieldTimerRef.current !== null) {
+      window.clearInterval(daemonYieldTimerRef.current);
+    }
+    daemonYieldTimerRef.current = window.setInterval(() => {
+      if (!daemonYieldActiveRef.current) return;
+      void requestDaemonSerialYield(DAEMON_YIELD_TTL_MS);
+    }, DAEMON_YIELD_RENEW_MS);
+  }, []);
+
+  useEffect(() => {
+    const handlePageHide = () => {
+      stopDaemonYieldLease(true, true);
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      stopDaemonYieldLease(true, true);
+    };
+  }, [stopDaemonYieldLease]);
+
   const disconnect = useCallback(async () => {
     if (transportRef.current) {
       await transportRef.current.disconnect().catch(() => {});
     }
     transportRef.current = null;
     clientRef.current = null;
+    stopDaemonYieldLease(true, false);
     setState((prev) => ({
       ...prev,
       status: 'disconnected',
@@ -102,7 +186,7 @@ export function useDeviceSession() {
       waitingBootPort: false,
       errorText: null,
     }));
-  }, []);
+  }, [stopDaemonYieldLease]);
 
   const finalizeConnectedTransport = useCallback(
     async (
@@ -183,36 +267,41 @@ export function useDeviceSession() {
           await transportRef.current.disconnect().catch(() => {});
         }
 
-        const bridgeHealth = await probeLocalBridge();
-        let transport: IPeekBitTransport;
-        let meta: { label: string } | null = null;
+        // 策略 B：点击连接时先探测本地 peekbit-daemon 并请求让出串口，避免占用冲突
+        const yieldRes = await requestDaemonSerialYield(DAEMON_YIELD_TTL_MS);
+        if (yieldRes.ok) {
+          startDaemonYieldRenew();
+          if (yieldRes.releasedPort) {
+            // 等待 Windows 串口驱动完全释放句柄
+            await new Promise((r) => window.setTimeout(r, 180));
+          }
+        }
 
-        if (bridgeHealth.ok) {
-          transport = new LocalBridgeTransport();
-          meta = await transport.connect();
-        } else {
-          const directTransport = createDirectBrowserTransport();
-          if (!directTransport) {
-            setState((prev) => ({
-              ...prev,
-              status: 'disconnected',
-              channel: 'none',
-              statusText: '当前浏览器不支持 Web Serial / WebUSB（请使用桌面 Chrome / Edge 或 Android Chrome）',
-              errorText: '浏览器不支持 Web Serial / WebUSB',
-            }));
-            return null;
-          }
-          transport = directTransport;
-          if (preferAuthorized) {
-            meta = await directTransport.connectAuthorized();
-          }
-          if (!meta) {
-            meta = await directTransport.connect();
-          }
+        const directTransport = createDirectBrowserTransport();
+        if (!directTransport) {
+          stopDaemonYieldLease(true, false);
+          setState((prev) => ({
+            ...prev,
+            status: 'disconnected',
+            channel: 'none',
+            statusText:
+              '当前浏览器不支持 Web Serial / WebUSB（请使用桌面 Chrome / Edge 或 Android Chrome）',
+            errorText: '浏览器不支持 Web Serial / WebUSB',
+          }));
+          return null;
+        }
+        const transport: IPeekBitTransport = directTransport;
+        let meta: { label: string } | null = null;
+        if (preferAuthorized) {
+          meta = await directTransport.connectAuthorized();
+        }
+        if (!meta) {
+          meta = await directTransport.connect();
         }
 
         return await finalizeConnectedTransport(transport, meta);
       } catch (err) {
+        stopDaemonYieldLease(true, false);
         const msg = err instanceof Error ? err.message : '连接串口失败';
         setState((prev) => ({
           ...prev,
@@ -225,7 +314,7 @@ export function useDeviceSession() {
         return null;
       }
     },
-    [finalizeConnectedTransport],
+    [finalizeConnectedTransport, startDaemonYieldRenew, stopDaemonYieldLease],
   );
 
   const confirmBootloaderPort = useCallback(async () => {
