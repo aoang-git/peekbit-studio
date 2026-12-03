@@ -26,8 +26,10 @@ import {
   customSlotIndexFromWireId,
   customWireIdFromSlotIndex,
   type ClockColorMode,
+  type DeviceFontCharsetInfo,
   type FaceCatalogItem,
 } from '@peekbit/protocol';
+import { validateCustomTextByCharset } from '@/lib/fontCharset';
 import {
   BADGE_POS_LABELS,
   CLOCK_ANIMATION_LABELS,
@@ -110,6 +112,7 @@ export interface FirmwareConfigPanelProps {
   config: AppearanceConfig;
   mediaSlots: MediaSlotItem[];
   builtinFaces: FaceCatalogItem[];
+  fontCharset?: DeviceFontCharsetInfo | null;
   isConnected: boolean;
   onChangeConfig: (updater: (prev: AppearanceConfig) => AppearanceConfig) => void;
   onPreviewBrightness: (percent: number) => void;
@@ -127,6 +130,7 @@ export function AgentTickConfigPanel({
   config,
   mediaSlots,
   builtinFaces,
+  fontCharset = null,
   isConnected,
   onChangeConfig,
   onPreviewBrightness,
@@ -588,101 +592,118 @@ export function AgentTickConfigPanel({
                   justifyContent: 'space-between',
                 }}
               >
-                <span>离线自定义标签 (ASCII)</span>
-                <span className="mono">0x5D</span>
+                <span>离线自定义标签</span>
+                <span className="mono">
+                  {fontCharset && !fontCharset.supported ? '0x5D · ASCII' : '0x5D · UTF-8'}
+                </span>
               </div>
               {config.persistTags.map((pt, slotIdx) => {
                 const checked = pt.enabled && config.homeTags.includes(pt.tagId);
+                const textErr = pt.text
+                  ? validateCustomTextByCharset(pt.text, fontCharset, 'label', 40)
+                  : null;
                 return (
                   <div
                     key={pt.tagId}
-                    className="cfg-row"
-                    style={{ minHeight: 26, gap: 4 }}
+                    style={{ display: 'flex', flexDirection: 'column', gap: 2 }}
                   >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      title={
-                        checked
-                          ? '点击关闭此离线自定义标签'
-                          : '点击启用此离线自定义标签（上限 5 个底栏标签）'
-                      }
-                      onChange={(e) => {
-                        const nextEnabled = e.target.checked;
-                        onChangeConfig((prev) => {
-                          if (
-                            nextEnabled &&
-                            !prev.homeTags.includes(pt.tagId) &&
-                            prev.homeTags.length >= 5
-                          ) {
-                            return prev;
-                          }
-                          const nextHome = nextEnabled
-                            ? prev.homeTags.includes(pt.tagId)
-                              ? prev.homeTags
-                              : [...prev.homeTags, pt.tagId]
-                            : prev.homeTags.filter((id) => id !== pt.tagId);
-                          const nextPersist = prev.persistTags.map((item, idx) =>
-                            idx === slotIdx ? { ...item, enabled: nextEnabled } : item,
-                          ) as AppearanceConfig['persistTags'];
-                          return {
+                    <div className="cfg-row" style={{ minHeight: 26, gap: 4 }}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        title={
+                          checked
+                            ? '点击关闭此离线自定义标签'
+                            : '点击启用此离线自定义标签（上限 5 个底栏标签）'
+                        }
+                        onChange={(e) => {
+                          const nextEnabled = e.target.checked;
+                          onChangeConfig((prev) => {
+                            if (
+                              nextEnabled &&
+                              !prev.homeTags.includes(pt.tagId) &&
+                              prev.homeTags.length >= 5
+                            ) {
+                              return prev;
+                            }
+                            const nextHome = nextEnabled
+                              ? prev.homeTags.includes(pt.tagId)
+                                ? prev.homeTags
+                                : [...prev.homeTags, pt.tagId]
+                              : prev.homeTags.filter((id) => id !== pt.tagId);
+                            const nextPersist = prev.persistTags.map((item, idx) =>
+                              idx === slotIdx ? { ...item, enabled: nextEnabled } : item,
+                            ) as AppearanceConfig['persistTags'];
+                            return {
+                              ...prev,
+                              homeTags: nextHome,
+                              persistTags: nextPersist,
+                            };
+                          });
+                        }}
+                      />
+                      <input
+                        type="text"
+                        placeholder={`自定义标签 #${slotIdx + 1}`}
+                        value={pt.text}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          height: 22,
+                          fontSize: 11,
+                          padding: '0 6px',
+                          borderColor: textErr ? 'var(--danger, #e5484d)' : undefined,
+                        }}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          onChangeConfig((prev) => ({
                             ...prev,
-                            homeTags: nextHome,
-                            persistTags: nextPersist,
-                          };
-                        });
-                      }}
-                    />
-                    <input
-                      type="text"
-                      maxLength={40}
-                      placeholder={`自定义 ASCII #${slotIdx + 1}`}
-                      value={pt.text}
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        height: 22,
-                        fontSize: 11,
-                        padding: '0 6px',
-                      }}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        onChangeConfig((prev) => ({
-                          ...prev,
-                          persistTags: prev.persistTags.map((item, idx) =>
-                            idx === slotIdx ? { ...item, text: val } : item,
-                          ) as AppearanceConfig['persistTags'],
-                        }));
-                      }}
-                    />
-                    <input
-                      type="color"
-                      value={pt.bgHex}
-                      title="底色"
-                      onChange={(e) => {
-                        const hex = e.target.value;
-                        onChangeConfig((prev) => ({
-                          ...prev,
-                          persistTags: prev.persistTags.map((item, idx) =>
-                            idx === slotIdx ? { ...item, bgHex: hex } : item,
-                          ) as AppearanceConfig['persistTags'],
-                        }));
-                      }}
-                    />
-                    <input
-                      type="color"
-                      value={pt.fgHex}
-                      title="文字色"
-                      onChange={(e) => {
-                        const hex = e.target.value;
-                        onChangeConfig((prev) => ({
-                          ...prev,
-                          persistTags: prev.persistTags.map((item, idx) =>
-                            idx === slotIdx ? { ...item, fgHex: hex } : item,
-                          ) as AppearanceConfig['persistTags'],
-                        }));
-                      }}
-                    />
+                            persistTags: prev.persistTags.map((item, idx) =>
+                              idx === slotIdx ? { ...item, text: val } : item,
+                            ) as AppearanceConfig['persistTags'],
+                          }));
+                        }}
+                      />
+                      <input
+                        type="color"
+                        value={pt.bgHex}
+                        title="底色"
+                        onChange={(e) => {
+                          const hex = e.target.value;
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            persistTags: prev.persistTags.map((item, idx) =>
+                              idx === slotIdx ? { ...item, bgHex: hex } : item,
+                            ) as AppearanceConfig['persistTags'],
+                          }));
+                        }}
+                      />
+                      <input
+                        type="color"
+                        value={pt.fgHex}
+                        title="文字色"
+                        onChange={(e) => {
+                          const hex = e.target.value;
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            persistTags: prev.persistTags.map((item, idx) =>
+                              idx === slotIdx ? { ...item, fgHex: hex } : item,
+                            ) as AppearanceConfig['persistTags'],
+                          }));
+                        }}
+                      />
+                    </div>
+                    {textErr && (
+                      <div
+                        style={{
+                          fontSize: 10,
+                          color: 'var(--danger, #e5484d)',
+                          paddingLeft: 20,
+                        }}
+                      >
+                        {textErr}
+                      </div>
+                    )}
                   </div>
                 );
               })}

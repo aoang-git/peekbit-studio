@@ -7,6 +7,7 @@ import {
   type AgentPreviewOptions,
   type BoardManifest,
   type BuzzerStepInput,
+  type DeviceFontCharsetInfo,
   type DeviceReadbackConfig,
   type FaceCatalogItem,
   type FlashProgress,
@@ -44,6 +45,7 @@ export interface DeviceSessionState {
   channel: TransportChannel;
   statusText: string;
   handshake: HandshakeResult | null;
+  fontCharset: DeviceFontCharsetInfo | null;
   flashProgress: FlashProgress | null;
   waitingBootPort: boolean;
   errorText: string | null;
@@ -115,6 +117,7 @@ export function useDeviceSession() {
     channel: 'none',
     statusText: '未连接串口',
     handshake: null,
+    fontCharset: null,
     flashProgress: null,
     waitingBootPort: false,
     errorText: null,
@@ -183,6 +186,7 @@ export function useDeviceSession() {
       channel: 'none',
       statusText: '未连接串口',
       handshake: null,
+      fontCharset: null,
       waitingBootPort: false,
       errorText: null,
     }));
@@ -195,12 +199,16 @@ export function useDeviceSession() {
     ): Promise<HandshakeResult | null> => {
       const client = new PeekBitClient(transport);
       let handshake: HandshakeResult | null = null;
+      let fontCharset: DeviceFontCharsetInfo | null = null;
       let statusText = `已连接 · ${meta.label}`;
 
       try {
         handshake = await client.handshake();
         if (handshake.caps) {
           capsFeaturesRef.current = handshake.caps.features;
+        }
+        if (!handshake.isBootloader && handshake.caps) {
+          fontCharset = await client.readFontCharset(handshake.caps.features);
         }
         statusText = handshake.isBootloader
           ? `已连接 Bootloader 恢复态 · ${handshake.firmwareVersionText}`
@@ -219,6 +227,7 @@ export function useDeviceSession() {
         channel: transport.channel,
         statusText,
         handshake,
+        fontCharset,
         errorText: null,
       }));
       return handshake;

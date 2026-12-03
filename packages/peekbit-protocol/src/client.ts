@@ -4,6 +4,7 @@ import {
   FACE_WIRE_AUTO,
   buildBuzzerPlayPayload,
   buildGetFaceCatalogPayload,
+  buildGetFontCharsetPayload,
   buildHelloPayload,
   buildSetBrightnessPayload,
   buildSetBrightnessPreviewPayload,
@@ -29,6 +30,7 @@ import {
   parseGetDeviceSettingsResponse,
   parseGetFaceCatalogResponse,
   parseGetFaceExtResponse,
+  parseFontCharsetResponse,
   parseGetMinuteFacePlanResponse,
   parseGetPersistTagsResponse,
   parseGetTagColorProfileResponse,
@@ -40,6 +42,8 @@ import {
   type ClockColorProfileData,
   type ClockStyleConfig,
   type DeviceCaps,
+  type DeviceFontCharsetEntry,
+  type DeviceFontCharsetInfo,
   type DeviceSettingsData,
   type FaceCatalogItem,
   type FaceExtConfig,
@@ -167,7 +171,18 @@ export interface SyncAppearancePayload {
   }>;
 }
 
+export interface AgentPreviewChipOptions {
+  iconKind: 0 | 1 | 2;
+  bgHex: string;
+  fgHex: string;
+  accentHex?: string;
+  text: string;
+}
+
 export interface AgentPreviewOptions {
+  stateId?: number;
+  elapsedSec?: number;
+  actionIds?: number[];
   sourceLabel?: string;
   dotHex?: string;
   chipBgHex?: string;
@@ -175,6 +190,8 @@ export interface AgentPreviewOptions {
   barHex?: string;
   textTopHex?: string;
   textBottomHex?: string;
+  customTitle?: string;
+  customChips?: AgentPreviewChipOptions[];
   leaseMs?: number;
 }
 
@@ -557,19 +574,98 @@ export class PeekBitClient {
     );
   }
 
+  /**
+   * 0x5E GET_FONT_CHARSET：分页回读设备内置字库（0=g_nv_label18, 1=g_nv_status32）支持的字符集
+   */
+  private async readSingleFontCharset(
+    fontId: 0 | 1,
+  ): Promise<DeviceFontCharsetEntry | null> {
+    let startIndex = 0;
+    let fontHeight = 0;
+    let hasFullAscii = false;
+    const extraChars: string[] = [];
+
+    for (let pageNo = 0; pageNo < 16; pageNo++) {
+      const data = await this.sendChecked(
+        UFW1_CMD.GET_FONT_CHARSET,
+        buildGetFontCharsetPayload(fontId, startIndex),
+        1500,
+      );
+      const page = parseFontCharsetResponse(data);
+      fontHeight = page.fontHeight;
+      hasFullAscii = (page.flags & 0x01) !== 0;
+      for (const cp of page.codepoints) {
+        if (cp >= 0x80) {
+          extraChars.push(String.fromCharCode(cp));
+        }
+      }
+      if (page.nextIndex === 0xffff || page.codepoints.length === 0) {
+        break;
+      }
+      startIndex = page.nextIndex;
+    }
+
+    return {
+      fontId,
+      fontHeight,
+      hasFullAscii,
+      extraChars,
+    };
+  }
+
+  async readFontCharset(
+    features: number = UFW1_FEATURES.ALL_V2,
+  ): Promise<DeviceFontCharsetInfo> {
+    if ((features & UFW1_FEATURES.UTF8_CHARSET_AND_AGENT_CUSTOM) === 0) {
+      return {
+        supported: false,
+        labelFont: null,
+        statusFont: null,
+      };
+    }
+
+    try {
+      const labelFont = await this.readSingleFontCharset(0);
+      const statusFont = await this.readSingleFontCharset(1);
+      return {
+        supported: Boolean(labelFont || statusFont),
+        labelFont,
+        statusFont,
+      };
+    } catch {
+      return {
+        supported: false,
+        labelFont: null,
+        statusFont: null,
+      };
+    }
+  }
+
   async previewAgentStatus(opts: AgentPreviewOptions = {}): Promise<void> {
     this.lastAgentEpoch = 1;
     this.lastAgentSeq = (this.lastAgentSeq + 1) & 0xffff || 1;
+    const customChips =
+      opts.customChips && opts.customChips.length > 0
+        ? opts.customChips.slice(0, 3).map((chip) => ({
+            iconKind: chip.iconKind,
+            bgRgb565: hexToRgb565(chip.bgHex),
+            fgRgb565: hexToRgb565(chip.fgHex),
+            accentRgb565: hexToRgb565(chip.accentHex ?? chip.fgHex),
+            text: chip.text,
+          }))
+        : undefined;
+
     const payload = buildStatusSetV2Payload({
       sourceEpoch: this.lastAgentEpoch,
       statusInstanceId: this.lastAgentSeq,
       agentInstanceId: 1,
-      elapsedSec: 15,
+      elapsedSec: opts.elapsedSec ?? 15,
       leaseMs: opts.leaseMs ?? 15000,
-      stateId: 1, // WORKING
+      stateId: opts.stateId ?? 1, // WORKING
       confidence: 100,
       faceRepeat: 0,
-      actionIds: [0x00000000],
+      actionIds:
+        opts.actionIds && opts.actionIds.length > 0 ? opts.actionIds : [0x00000000],
       sourceLabel: opts.sourceLabel ?? 'PeekBit Studio',
       sourceDotRgb565: hexToRgb565(opts.dotHex ?? '#58b4ff'),
       chipStyle: {
@@ -585,6 +681,8 @@ export class PeekBitClient {
         topRgb565: hexToRgb565(opts.textTopHex ?? '#ffffff'),
         bottomRgb565: hexToRgb565(opts.textBottomHex ?? '#86d2ff'),
       },
+      customTitle: opts.customTitle,
+      customChips,
     });
     await this.sendChecked(UFW1_CMD.STATUS_SET, payload, 2500);
   }

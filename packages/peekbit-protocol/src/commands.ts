@@ -285,7 +285,7 @@ export function parseGetStatusResponse(data: Uint8Array): DeviceStatusV2 {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const labelLen = view.getUint8(31);
   const labelBytes = data.subarray(32, 32 + labelLen);
-  const label = new TextDecoder('ascii').decode(labelBytes);
+  const label = new TextDecoder('utf-8').decode(labelBytes);
   return {
     layout: view.getUint8(0),
     leaseActive: view.getUint8(1) !== 0,
@@ -801,6 +801,49 @@ export function buildWritePayload(offset: number, chunk: Uint8Array): Uint8Array
   return buf;
 }
 
+const utf8Encoder = new TextEncoder();
+
+/**
+ * 过滤为固件允许的合法 BMP UTF-8（保留可打印 ASCII 0x20..0x7E 与 >= U+00A0 的 BMP 字符），
+ * 并按 UTF-8 字符边界安全截断至 maxBytes 字节。
+ */
+export function sanitizeUtf8BmpBytes(input: string, maxBytes: number): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  let used = 0;
+  for (const ch of Array.from(input)) {
+    const cp = ch.codePointAt(0) ?? 0;
+    const valid =
+      (cp >= 0x20 && cp <= 0x7e) ||
+      (cp >= 0x00a0 && cp <= 0xffff && !(cp >= 0xd800 && cp <= 0xdfff));
+    if (!valid) continue;
+    const encoded = utf8Encoder.encode(ch);
+    if (used + encoded.length > maxBytes) break;
+    chunks.push(encoded);
+    used += encoded.length;
+  }
+  const out = new Uint8Array(used);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  return out;
+}
+
+export function sanitizeUtf8BmpText(input: string, maxBytes: number): string {
+  return new TextDecoder('utf-8').decode(sanitizeUtf8BmpBytes(input, maxBytes));
+}
+
+/** 0x60 STATUS_SET v2 TLV 0x08 单个右侧自定义胶囊条目 */
+export interface StatusChipSpec {
+  /** 0=无图标, 1=圆点, 2=时钟图标 */
+  iconKind: 0 | 1 | 2;
+  bgRgb565: number;
+  fgRgb565: number;
+  accentRgb565: number;
+  text: string;
+}
+
 /** 0x60 STATUS_SET v2（22 B 核心头 + 4*count B 动作 ID + TLV 扩展，对齐 NV3007_CLOCK_USB_UFW1.md） */
 export interface StatusSetV2Options {
   sourceEpoch: number;
@@ -808,7 +851,7 @@ export interface StatusSetV2Options {
   agentInstanceId: number;
   elapsedSec?: number;
   leaseMs: number;
-  stateId: number; // 1 = WORKING
+  stateId: number; // 1 = WORKING, 2 = WAITING_CONFIRMATION, 3 = COMPLETED, 4 = FAILED, 5 = INTERRUPTED, 6 = UNKNOWN, 7 = WAITING, 9 = STANDBY
   confidence?: number;
   faceRepeat?: number; // 0 = LOOP_LAST, 1 = LOOP_ALL
   actionIds: number[];
@@ -817,54 +860,104 @@ export interface StatusSetV2Options {
   chipStyle?: { bgRgb565: number; fgRgb565: number };
   statusBar?: { barRgb565: number; effect?: number; param?: number };
   statusText?: { topRgb565: number; bottomRgb565: number };
+  /** TLV 0x07: 自定义左下主状态标题（1..24 B UTF-8，需固件 features bit 15） */
+  customTitle?: string;
+  /** TLV 0x08: 自定义右侧胶囊列表（1..3 颗，需固件 features bit 15） */
+  customChips?: StatusChipSpec[];
 }
 
 export function buildStatusSetV2Payload(opts: StatusSetV2Options): Uint8Array {
   const tlvs: Uint8Array[] = [];
 
-  if (opts.sourceLabel) {
-    const labelBytes = new TextEncoder().encode(opts.sourceLabel).slice(0, 16);
-    const t = new Uint8Array(2 + labelBytes.length);
-    t[0] = 0x01;
-    t[1] = labelBytes.length;
-    t.set(labelBytes, 2);
-    tlvs.push(t);
-  }
-  if (opts.sourceDotRgb565 !== undefined) {
-    const t = new Uint8Array(4);
-    const v = new DataView(t.buffer);
-    v.setUint8(0, 0x02);
-    v.setUint8(1, 2);
-    v.setUint16(2, opts.sourceDotRgb565 & 0xffff, true);
-    tlvs.push(t);
-  }
-  if (opts.chipStyle) {
-    const t = new Uint8Array(6);
-    const v = new DataView(t.buffer);
-    v.setUint8(0, 0x03);
-    v.setUint8(1, 4);
-    v.setUint16(2, opts.chipStyle.bgRgb565 & 0xffff, true);
-    v.setUint16(4, opts.chipStyle.fgRgb565 & 0xffff, true);
-    tlvs.push(t);
-  }
-  if (opts.statusBar) {
-    const t = new Uint8Array(6);
-    const v = new DataView(t.buffer);
-    v.setUint8(0, 0x04);
-    v.setUint8(1, 4);
-    v.setUint16(2, opts.statusBar.barRgb565 & 0xffff, true);
-    v.setUint8(4, (opts.statusBar.effect ?? 0) & 0xff);
-    v.setUint8(5, (opts.statusBar.param ?? 0) & 0xff);
-    tlvs.push(t);
-  }
-  if (opts.statusText) {
-    const t = new Uint8Array(6);
-    const v = new DataView(t.buffer);
-    v.setUint8(0, 0x05);
-    v.setUint8(1, 4);
-    v.setUint16(2, opts.statusText.topRgb565 & 0xffff, true);
-    v.setUint16(4, opts.statusText.bottomRgb565 & 0xffff, true);
-    tlvs.push(t);
+  // stateId === 9 (STANDBY) 规范不携带任何 TLV
+  if (opts.stateId !== 9) {
+    if (opts.sourceLabel) {
+      const labelBytes = sanitizeUtf8BmpBytes(opts.sourceLabel, 16);
+      if (labelBytes.length > 0 && labelBytes.some((b) => b !== 0x20)) {
+        const t = new Uint8Array(2 + labelBytes.length);
+        t[0] = 0x01;
+        t[1] = labelBytes.length;
+        t.set(labelBytes, 2);
+        tlvs.push(t);
+      }
+    }
+    if (opts.sourceDotRgb565 !== undefined) {
+      const t = new Uint8Array(4);
+      const v = new DataView(t.buffer);
+      v.setUint8(0, 0x02);
+      v.setUint8(1, 2);
+      v.setUint16(2, opts.sourceDotRgb565 & 0xffff, true);
+      tlvs.push(t);
+    }
+    if (opts.chipStyle) {
+      const t = new Uint8Array(6);
+      const v = new DataView(t.buffer);
+      v.setUint8(0, 0x03);
+      v.setUint8(1, 4);
+      v.setUint16(2, opts.chipStyle.bgRgb565 & 0xffff, true);
+      v.setUint16(4, opts.chipStyle.fgRgb565 & 0xffff, true);
+      tlvs.push(t);
+    }
+    if (opts.statusBar) {
+      const t = new Uint8Array(6);
+      const v = new DataView(t.buffer);
+      v.setUint8(0, 0x04);
+      v.setUint8(1, 4);
+      v.setUint16(2, opts.statusBar.barRgb565 & 0xffff, true);
+      v.setUint8(4, (opts.statusBar.effect ?? 0) & 0xff);
+      v.setUint8(5, (opts.statusBar.param ?? 0) & 0xff);
+      tlvs.push(t);
+    }
+    if (opts.statusText) {
+      const t = new Uint8Array(6);
+      const v = new DataView(t.buffer);
+      v.setUint8(0, 0x05);
+      v.setUint8(1, 4);
+      v.setUint16(2, opts.statusText.topRgb565 & 0xffff, true);
+      v.setUint16(4, opts.statusText.bottomRgb565 & 0xffff, true);
+      tlvs.push(t);
+    }
+    if (opts.customTitle) {
+      const titleBytes = sanitizeUtf8BmpBytes(opts.customTitle, 24);
+      if (titleBytes.length > 0 && titleBytes.some((b) => b !== 0x20)) {
+        const t = new Uint8Array(2 + titleBytes.length);
+        t[0] = 0x07;
+        t[1] = titleBytes.length;
+        t.set(titleBytes, 2);
+        tlvs.push(t);
+      }
+    }
+    if (opts.customChips && opts.customChips.length > 0) {
+      const encodedChips: Uint8Array[] = [];
+      for (const chip of opts.customChips.slice(0, 3)) {
+        const textBytes = sanitizeUtf8BmpBytes(chip.text, 28);
+        if (textBytes.length === 0 || !textBytes.some((b) => b !== 0x20)) continue;
+        const item = new Uint8Array(8 + textBytes.length);
+        const iv = new DataView(item.buffer);
+        iv.setUint8(0, Math.min(2, Math.max(0, chip.iconKind)));
+        iv.setUint16(1, chip.bgRgb565 & 0xffff, true);
+        iv.setUint16(3, chip.fgRgb565 & 0xffff, true);
+        iv.setUint16(5, chip.accentRgb565 & 0xffff, true);
+        iv.setUint8(7, textBytes.length);
+        item.set(textBytes, 8);
+        encodedChips.push(item);
+      }
+      if (encodedChips.length > 0) {
+        const bodyLen = 1 + encodedChips.reduce((acc, c) => acc + c.length, 0);
+        if (bodyLen <= 200) {
+          const t = new Uint8Array(2 + bodyLen);
+          t[0] = 0x08;
+          t[1] = bodyLen;
+          t[2] = encodedChips.length;
+          let pos = 3;
+          for (const item of encodedChips) {
+            t.set(item, pos);
+            pos += item.length;
+          }
+          tlvs.push(t);
+        }
+      }
+    }
   }
 
   const tlvLen = tlvs.reduce((acc, item) => acc + item.length, 0);
@@ -944,13 +1037,13 @@ export function sanitizePersistTagAscii(input: string): string {
   return out;
 }
 
-/** 0x5C GET_PERSIST_TAGS（102 B） */
+/** 0x5C GET_PERSIST_TAGS（102 B，支持 UTF-8） */
 export function parseGetPersistTagsResponse(data: Uint8Array): PersistTagsData {
   if (data.length < 102) {
     throw new Error(`GET_PERSIST_TAGS 响应长度不足：${data.length} B（期望 102 B）`);
   }
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  const decoder = new TextDecoder('ascii');
+  const decoder = new TextDecoder('utf-8');
   const slots: PersistTagSlotData[] = [];
 
   for (let i = 0; i < PERSIST_TAG_COUNT; i++) {
@@ -982,7 +1075,7 @@ export function parseGetPersistTagsResponse(data: Uint8Array): PersistTagsData {
   };
 }
 
-/** 0x5D SET_PERSIST_TAGS（9 + text_len B） */
+/** 0x5D SET_PERSIST_TAGS（9 + text_len B，支持合法 BMP UTF-8，上限 40 B） */
 export function buildSetPersistTagPayload(params: {
   slotIndex: 0 | 1 | 0xff;
   enabled?: boolean;
@@ -991,9 +1084,10 @@ export function buildSetPersistTagPayload(params: {
   offlineLocalMask?: number; // 0..7，或 0xFF 保持不变
   text?: string;
 }): Uint8Array {
-  const cleanText =
-    params.slotIndex === 0xff ? '' : sanitizePersistTagAscii(params.text ?? '');
-  const textBytes = new TextEncoder().encode(cleanText);
+  const textBytes =
+    params.slotIndex === 0xff
+      ? new Uint8Array(0)
+      : sanitizeUtf8BmpBytes(params.text ?? '', PERSIST_TAG_TEXT_MAX);
   const buf = new Uint8Array(9 + textBytes.length);
   const view = new DataView(buf.buffer);
   view.setUint8(0, 1); // wire schema 1
@@ -1010,6 +1104,76 @@ export function buildSetPersistTagPayload(params: {
     buf.set(textBytes, 9);
   }
   return buf;
+}
+
+/** 0x5E GET_FONT_CHARSET 单页响应 */
+export interface FontCharsetPage {
+  fontId: number;
+  fontHeight: number;
+  /** bit 0: hasFullAscii (0x20..=0x7E); bit 1: codepoints 仅列出非 ASCII (>= 0x80) */
+  flags: number;
+  totalCount: number;
+  nextIndex: number;
+  codepoints: number[];
+}
+
+export interface DeviceFontCharsetEntry {
+  fontId: number;
+  fontHeight: number;
+  hasFullAscii: boolean;
+  /** 所有支持的非 ASCII 字符集合（按固件码点顺序） */
+  extraChars: string[];
+}
+
+export interface DeviceFontCharsetInfo {
+  supported: boolean;
+  /** font_id = 0 (g_nv_label18)：主页底部标签 + Agent 右侧胶囊 */
+  labelFont: DeviceFontCharsetEntry | null;
+  /** font_id = 1 (g_nv_status32)：Agent 左下角主状态标题 */
+  statusFont: DeviceFontCharsetEntry | null;
+}
+
+/** 0x5E GET_FONT_CHARSET 请求（3 B）：[font_id:u8, start_index:u16 LE] */
+export function buildGetFontCharsetPayload(
+  fontId: 0 | 1,
+  startIndex = 0,
+): Uint8Array {
+  const buf = new Uint8Array(3);
+  const view = new DataView(buf.buffer);
+  view.setUint8(0, fontId & 0xff);
+  view.setUint16(1, startIndex & 0xffff, true);
+  return buf;
+}
+
+/** 0x5E GET_FONT_CHARSET 响应（8 + 2*returned_count B） */
+export function parseFontCharsetResponse(data: Uint8Array): FontCharsetPage {
+  if (data.length < 8) {
+    throw new Error(`GET_FONT_CHARSET 响应过短：${data.length} B（期望 >= 8 B）`);
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const fontId = view.getUint8(0);
+  const fontHeight = view.getUint8(1);
+  const flags = view.getUint8(2);
+  const returned = view.getUint8(3);
+  const totalCount = view.getUint16(4, true);
+  const nextIndex = view.getUint16(6, true);
+  if (data.length < 8 + returned * 2) {
+    throw new Error(
+      `GET_FONT_CHARSET 码点截断：声明 ${returned} 项，实际 ${data.length - 8} B`,
+    );
+  }
+  const codepoints: number[] = [];
+  for (let i = 0; i < returned; i++) {
+    codepoints.push(view.getUint16(8 + i * 2, true));
+  }
+  return {
+    fontId,
+    fontHeight,
+    flags,
+    totalCount,
+    nextIndex,
+    codepoints,
+  };
 }
 
 export interface BuzzerStepInput {

@@ -19,7 +19,8 @@ export const UFW1_FEATURES = {
   CUSTOM_SOURCE_LABEL: 1 << 12,
   AGENT_GROUP_V2: 1 << 13,
   PERSIST_TAGS: 1 << 14,
-  ALL_V2: 0x00007fff,
+  UTF8_CHARSET_AND_AGENT_CUSTOM: 1 << 15,
+  ALL_V2: 0x0000ffff,
 } as const;
 
 export interface FirmwarePanelBinding {

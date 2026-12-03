@@ -33,7 +33,6 @@ export const UFW1_CMD = {
   SET_TIME: 0x30,
 
   // 第二层：App 0x01 时钟与外观
-  DATE_CAROUSEL: 0x31,
   SET_HOME: 0x32,
   SET_TAG: 0x33,
   GET_UI_CAPS: 0x34,
@@ -68,6 +67,7 @@ export const UFW1_CMD = {
   FACTORY_RESET: 0x5a,
   GET_PERSIST_TAGS: 0x5c,
   SET_PERSIST_TAGS: 0x5d,
+  GET_FONT_CHARSET: 0x5e,
 
   // Agent Group v2
   STATUS_SET: 0x60,

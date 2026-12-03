@@ -15,10 +15,12 @@ import {
   SGPK_BODY_MAX_BYTES,
   SGPK_MAX_SLOTS,
   SGPK_MAX_TOTAL_FRAMES,
+  UFW1_FEATURES,
   type BoardManifest,
   type FaceCatalogItem,
   type SgpkSlotInput,
 } from '@peekbit/protocol';
+import { validateCustomTextByCharset } from '@/lib/fontCharset';
 import { CommunityPanel } from '@/features/community/CommunityPanel';
 import { ResourceConsole } from '@/features/console/ResourceConsole';
 import { HardwarePanel } from '@/features/hardware/HardwarePanel';
@@ -545,6 +547,20 @@ export function App() {
       }
 
       // 3. 写入全部语义显示配置（含 0x3A 持久化分钟播放列表，携带最新 SGPK CRC）
+      for (let i = 0; i < config.persistTags.length; i++) {
+        const pt = config.persistTags[i];
+        if (pt.enabled && config.homeTags.includes(pt.tagId) && pt.text) {
+          const err = validateCustomTextByCharset(
+            pt.text,
+            device.state.fontCharset,
+            'label',
+            40,
+          );
+          if (err) {
+            throw new Error(`离线自定义标签 #${i + 1} 不合法：${err}`);
+          }
+        }
+      }
       setSyncStatusText('写入配置…');
       const validCustomSlots = new Set(sgpkInputs.map((s) => s.slotIndex));
       const sanitizedMinutePlan = config.minuteFacePlan.filter((id) => {
@@ -1201,8 +1217,51 @@ export function App() {
 
   const handlePreviewAgentOnDevice = async () => {
     try {
-      await device.previewAgentStatus(config.agentStyle);
-      showToast('已通过 0x60 TLV 向实机推送 15 秒 Agent 状态预览');
+      const style = config.agentStyle;
+      const charset = device.state.fontCharset;
+      const capsFeatures = device.state.handshake?.caps?.features ?? 0;
+      const supportsCustomTlv =
+        (capsFeatures & UFW1_FEATURES.UTF8_CHARSET_AND_AGENT_CUSTOM) !== 0 &&
+        (charset === null || charset.supported);
+
+      if (supportsCustomTlv) {
+        const titleErr = validateCustomTextByCharset(
+          style.statusTitle,
+          charset,
+          'status',
+          24,
+        );
+        if (titleErr) {
+          throw new Error(`主状态字不合法：${titleErr}`);
+        }
+        if (style.customChips) {
+          for (let i = 0; i < style.customChips.length; i++) {
+            const chipErr = validateCustomTextByCharset(
+              style.customChips[i].text,
+              charset,
+              'label',
+              28,
+            );
+            if (chipErr) {
+              throw new Error(`右侧胶囊 #${i + 1} 不合法：${chipErr}`);
+            }
+          }
+        }
+      }
+
+      await device.previewAgentStatus({
+        stateId: style.stateId ?? 1,
+        sourceLabel: style.sourceLabel,
+        dotHex: style.dotHex,
+        chipBgHex: style.chipBgHex,
+        chipFgHex: style.chipFgHex,
+        barHex: style.barHex,
+        textTopHex: style.textTopHex,
+        textBottomHex: style.textBottomHex,
+        customTitle: supportsCustomTlv ? style.statusTitle : undefined,
+        customChips: supportsCustomTlv ? style.customChips : undefined,
+      });
+      showToast('已通过 0x60 TLV 向实机推送 15 秒 Agent 测试画面');
     } catch (err) {
       showToast(err instanceof Error ? err.message : '推送 Agent 预览失败');
     }
@@ -1480,6 +1539,7 @@ export function App() {
           activeFontSlot={activeFontSlot}
           mediaSlots={mediaSlots}
           builtinFaces={builtinFaces}
+          fontCharset={device.state.fontCharset}
           syncStatusText={syncStatusText}
           isConnected={isConnected}
           syncing={syncing}

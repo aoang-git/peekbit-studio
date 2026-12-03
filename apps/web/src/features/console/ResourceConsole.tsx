@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Bot,
   ChevronDown,
   ChevronUp,
   Download,
@@ -10,7 +9,6 @@ import {
   Pencil,
   Play,
   Plus,
-  RefreshCw,
   Share2,
   SlidersHorizontal,
   Type,
@@ -22,11 +20,13 @@ import {
   UFW1_FEATURES,
   type BoardManifest,
   type BuzzerStepInput,
+  type DeviceFontCharsetInfo,
   type FaceCatalogItem,
 } from '@peekbit/protocol';
 import { DeviceCase } from '@/components/DeviceCase';
 import { PixelSprite } from '@/components/PixelSprite';
 import { ScreenPreview } from '@/components/ScreenPreview';
+import { AgentLabCard } from '@/features/agent-lab/AgentLabCard';
 import { FirmwarePanelRegistry } from '@/features/firmware-panels/registry';
 import { BuzzerLabCard } from '@/features/sound-lab/BuzzerLabCard';
 import type {
@@ -46,6 +46,7 @@ interface ResourceConsoleProps {
   activeFontSlot: number;
   mediaSlots: MediaSlotItem[];
   builtinFaces: FaceCatalogItem[];
+  fontCharset?: DeviceFontCharsetInfo | null;
   syncStatusText: string | null;
   isConnected: boolean;
   syncing: boolean;
@@ -124,6 +125,7 @@ export function ResourceConsole({
   activeFontSlot,
   mediaSlots,
   builtinFaces,
+  fontCharset = null,
   syncStatusText,
   isConnected,
   syncing,
@@ -548,6 +550,7 @@ export function ResourceConsole({
               config={config}
               mediaSlots={mediaSlots}
               builtinFaces={builtinFaces}
+              fontCharset={fontCharset}
               isConnected={isConnected}
               onChangeConfig={onChangeConfig}
               onPreviewBrightness={onPreviewBrightness}
@@ -607,150 +610,15 @@ export function ResourceConsole({
                 )}
 
                 {hasAgentV2 && (
-                  <div className="cfg">
-                    <h5>
-                      <Bot className="ic" />
-                      Agent 视觉
-                      <span className="muted">0x60 TLV · 联机生效</span>
-                    </h5>
-
-                    <div className="cfg-row">
-                      <span className="lb">来源名</span>
-                      <input
-                        type="text"
-                        maxLength={16}
-                        value={config.agentStyle.sourceLabel}
-                        style={{ flex: 1, height: 26 }}
-                        onChange={(e) =>
-                          onChangeConfig((prev) => ({
-                            ...prev,
-                            agentStyle: {
-                              ...prev.agentStyle,
-                              sourceLabel: e.target.value,
-                            },
-                          }))
-                        }
-                      />
-                    </div>
-
-                    <div className="cfg-row">
-                      <span className="lb">圆点 / 条</span>
-                      <input
-                        type="color"
-                        value={config.agentStyle.dotHex}
-                        title="来源圆点色 (0x02)"
-                        onChange={(e) =>
-                          onChangeConfig((prev) => ({
-                            ...prev,
-                            agentStyle: {
-                              ...prev.agentStyle,
-                              dotHex: e.target.value,
-                            },
-                          }))
-                        }
-                      />
-                      <input
-                        type="color"
-                        value={config.agentStyle.barHex}
-                        title="状态提示条色 (0x04)"
-                        onChange={(e) =>
-                          onChangeConfig((prev) => ({
-                            ...prev,
-                            agentStyle: {
-                              ...prev.agentStyle,
-                              barHex: e.target.value,
-                            },
-                          }))
-                        }
-                      />
-                      <span className="muted" style={{ fontSize: 10.5, marginLeft: 'auto' }}>
-                        随态 TLV 下发，不写 Flash
-                      </span>
-                    </div>
-
-                    <div className="cfg-row">
-                      <span className="lb">胶囊底/字</span>
-                      <input
-                        type="color"
-                        value={config.agentStyle.chipBgHex}
-                        title="胶囊底色 (0x03)"
-                        onChange={(e) =>
-                          onChangeConfig((prev) => ({
-                            ...prev,
-                            agentStyle: {
-                              ...prev.agentStyle,
-                              chipBgHex: e.target.value,
-                            },
-                          }))
-                        }
-                      />
-                      <input
-                        type="color"
-                        value={config.agentStyle.chipFgHex}
-                        title="胶囊字色 (0x03)"
-                        onChange={(e) =>
-                          onChangeConfig((prev) => ({
-                            ...prev,
-                            agentStyle: {
-                              ...prev.agentStyle,
-                              chipFgHex: e.target.value,
-                            },
-                          }))
-                        }
-                      />
-                    </div>
-
-                    <div className="cfg-row">
-                      <span className="lb">主字渐变</span>
-                      <input
-                        type="color"
-                        value={config.agentStyle.textTopHex}
-                        title="状态主字顶部色 (0x05)"
-                        onChange={(e) =>
-                          onChangeConfig((prev) => ({
-                            ...prev,
-                            agentStyle: {
-                              ...prev.agentStyle,
-                              textTopHex: e.target.value,
-                            },
-                          }))
-                        }
-                      />
-                      <input
-                        type="color"
-                        value={config.agentStyle.textBottomHex}
-                        title="状态主字底部色 (0x05)"
-                        onChange={(e) =>
-                          onChangeConfig((prev) => ({
-                            ...prev,
-                            agentStyle: {
-                              ...prev.agentStyle,
-                              textBottomHex: e.target.value,
-                            },
-                          }))
-                        }
-                      />
-                    </div>
-
-                    <div style={{ display: 'flex', gap: 6, marginTop: 'auto' }}>
-                      <button
-                        type="button"
-                        className="btn xs primary"
-                        style={{ flex: 1 }}
-                        onClick={onPreviewAgentOnDevice}
-                      >
-                        <RefreshCw style={{ width: 11, height: 11 }} />
-                        推实机预览
-                      </button>
-                      <button
-                        type="button"
-                        className="btn xs"
-                        onClick={onClearAgentOnDevice}
-                      >
-                        恢复时钟
-                      </button>
-                    </div>
-                  </div>
+                  <AgentLabCard
+                    features={activeFeatures}
+                    config={config}
+                    fontCharset={fontCharset}
+                    isConnected={isConnected}
+                    onChangeConfig={onChangeConfig}
+                    onPreviewAgentOnDevice={onPreviewAgentOnDevice}
+                    onClearAgentOnDevice={onClearAgentOnDevice}
+                  />
                 )}
               </div>
             </div>

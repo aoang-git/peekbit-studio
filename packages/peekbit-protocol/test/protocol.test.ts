@@ -574,4 +574,82 @@ describe('BoardRegistry 与 UFS2 分片规则', () => {
     const sun = new Date(2026, 11, 6, 23, 59, 58);
     expect(buildSetTimePayload(sun)).toEqual(new Uint8Array([26, 12, 6, 7, 23, 59, 58, 0]));
   });
+
+  it('0x5C/0x5D 离线标签 UTF-8、0x5E 字库查询与 0x60 TLV 0x07/0x08 编解码对齐最新固件', async () => {
+    const {
+      UFW1_CMD,
+      UFW1_FEATURES,
+      buildGetFontCharsetPayload,
+      buildSetPersistTagPayload,
+      buildStatusSetV2Payload,
+      parseFontCharsetResponse,
+      parseGetPersistTagsResponse,
+    } = await import('../src/index');
+
+    expect(UFW1_CMD.GET_FONT_CHARSET).toBe(0x5e);
+    expect(UFW1_FEATURES.ALL_V2).toBe(0x0000ffff);
+
+    // 0x5D UTF-8 编码 + 0x5C UTF-8 解码
+    const setTag = buildSetPersistTagPayload({
+      slotIndex: 0,
+      enabled: true,
+      bgRgb565: 0x42cc,
+      fgRgb565: 0xffff,
+      offlineLocalMask: 0x07,
+      text: '晴 26℃',
+    });
+    const expectedTextBytes = new TextEncoder().encode('晴 26℃');
+    expect(setTag[8]).toBe(expectedTextBytes.length);
+    expect(setTag.slice(9)).toEqual(expectedTextBytes);
+
+    const getTagsResp = new Uint8Array(102);
+    getTagsResp[0] = 1;
+    getTagsResp[6] = 0x07;
+    getTagsResp[7] = 2;
+    getTagsResp[8] = 1;
+    getTagsResp[8 + 5] = expectedTextBytes.length;
+    getTagsResp.set(expectedTextBytes, 8 + 6);
+    const parsedTags = parseGetPersistTagsResponse(getTagsResp);
+    expect(parsedTags.slots[0].text).toBe('晴 26℃');
+
+    // 0x5E 请求与响应解析
+    expect(buildGetFontCharsetPayload(1, 0)).toEqual(new Uint8Array([1, 0, 0]));
+    const charsetResp = new Uint8Array(8 + 4);
+    const cv = new DataView(charsetResp.buffer);
+    cv.setUint8(0, 0);
+    cv.setUint8(1, 20);
+    cv.setUint8(2, 0x03);
+    cv.setUint8(3, 2);
+    cv.setUint16(4, 2, true);
+    cv.setUint16(6, 0xffff, true);
+    cv.setUint16(8, '℃'.charCodeAt(0), true);
+    cv.setUint16(10, '晴'.charCodeAt(0), true);
+    const page = parseFontCharsetResponse(charsetResp);
+    expect(page.fontHeight).toBe(20);
+    expect(page.nextIndex).toBe(0xffff);
+    expect(page.codepoints).toEqual(['℃'.charCodeAt(0), '晴'.charCodeAt(0)]);
+
+    // 0x60 TLV 0x07 + TLV 0x08
+    const statusPayload = buildStatusSetV2Payload({
+      sourceEpoch: 1,
+      statusInstanceId: 3,
+      agentInstanceId: 1,
+      elapsedSec: 12,
+      leaseMs: 15000,
+      stateId: 1,
+      actionIds: [0],
+      customTitle: '思考中',
+      customChips: [
+        { iconKind: 1, bgRgb565: 0x2124, fgRgb565: 0xffff, accentRgb565: 0x05df, text: 'Codex' },
+        { iconKind: 2, bgRgb565: 0x2124, fgRgb565: 0xffff, accentRgb565: 0xffff, text: '12s' },
+      ],
+    });
+    const tlvStart = 22 + 4;
+    expect(statusPayload[tlvStart]).toBe(0x07);
+    const titleLen = statusPayload[tlvStart + 1];
+    expect(new TextDecoder('utf-8').decode(statusPayload.slice(tlvStart + 2, tlvStart + 2 + titleLen))).toBe('思考中');
+    const tlv08Offset = tlvStart + 2 + titleLen;
+    expect(statusPayload[tlv08Offset]).toBe(0x08);
+    expect(statusPayload[tlv08Offset + 2]).toBe(2); // 2 chips
+  });
 });

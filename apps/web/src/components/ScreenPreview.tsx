@@ -481,11 +481,11 @@ export function ScreenPreview({
                 />
               </div>
 
-              {/* 底栏右侧：来源胶囊（对齐 x=37.8% 首位数字）+ 8px 间距 + 计时胶囊 */}
+              {/* 底栏右侧：自定义胶囊（1..3 颗，普通模式对齐 x=162 / 37.8%，卡片模式对齐 x=153 / 35.7%） */}
               <div
                 style={{
                   position: 'absolute',
-                  left: '37.8%',
+                  left: cardEnabled ? '35.7%' : '37.8%',
                   right: '2.5%',
                   bottom: 0,
                   height: '29.6%',
@@ -493,31 +493,55 @@ export function ScreenPreview({
                   alignItems: 'center',
                   justifyContent: 'flex-start',
                   gap: '1.8cqw',
+                  overflow: 'hidden',
                 }}
               >
-                <i
-                  className="pl"
-                  style={{
-                    fontSize: '3.1cqw',
-                    padding: '0.65cqw 2.1cqw',
-                    ['--pc' as string]: agent.chipBgHex,
-                    ['--pt' as string]: agent.chipFgHex,
-                  }}
-                >
-                  <s style={{ background: agent.dotHex }} />
-                  {agent.sourceLabel || 'SRC UNKNOWN'}
-                </i>
-                <i
-                  className="pl"
-                  style={{
-                    fontSize: '3.1cqw',
-                    padding: '0.65cqw 2.1cqw',
-                    ['--pc' as string]: agent.chipBgHex,
-                    ['--pt' as string]: agent.chipFgHex,
-                  }}
-                >
-                  ◷ 15 s
-                </i>
+                {agent.customChips && agent.customChips.length > 0 ? (
+                  agent.customChips.slice(0, 3).map((chip, idx) => (
+                    <i
+                      key={idx}
+                      className="pl"
+                      style={{
+                        fontSize: '3.1cqw',
+                        padding: '0.65cqw 2.1cqw',
+                        ['--pc' as string]: chip.bgHex,
+                        ['--pt' as string]: chip.fgHex,
+                      }}
+                    >
+                      {chip.iconKind === 1 && <s style={{ background: chip.accentHex }} />}
+                      {chip.iconKind === 2 && (
+                        <span style={{ color: chip.accentHex, marginRight: '0.4cqw' }}>◷</span>
+                      )}
+                      {chip.text || '…'}
+                    </i>
+                  ))
+                ) : (
+                  <>
+                    <i
+                      className="pl"
+                      style={{
+                        fontSize: '3.1cqw',
+                        padding: '0.65cqw 2.1cqw',
+                        ['--pc' as string]: agent.chipBgHex,
+                        ['--pt' as string]: agent.chipFgHex,
+                      }}
+                    >
+                      <s style={{ background: agent.dotHex }} />
+                      {agent.sourceLabel || 'SRC UNKNOWN'}
+                    </i>
+                    <i
+                      className="pl"
+                      style={{
+                        fontSize: '3.1cqw',
+                        padding: '0.65cqw 2.1cqw',
+                        ['--pc' as string]: agent.chipBgHex,
+                        ['--pt' as string]: agent.chipFgHex,
+                      }}
+                    >
+                      ◷ 15 s
+                    </i>
+                  </>
+                )}
               </div>
             </>
           )

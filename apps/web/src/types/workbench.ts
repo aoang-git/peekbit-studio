@@ -33,7 +33,17 @@ export interface PersistTagItem {
   text: string;
 }
 
+export interface AgentTestChip {
+  /** 0=无图标, 1=圆点, 2=时钟图标 */
+  iconKind: 0 | 1 | 2;
+  text: string;
+  bgHex: string;
+  fgHex: string;
+  accentHex: string;
+}
+
 export interface AgentStatusVisual {
+  stateId?: number; // 1=WORKING, 2=WAITING_CONFIRMATION, 3=COMPLETED, 4=FAILED, 5=INTERRUPTED
   statusTitle: string;
   sourceLabel: string;
   dotHex: string;
@@ -42,6 +52,8 @@ export interface AgentStatusVisual {
   barHex: string;
   textTopHex: string;
   textBottomHex: string;
+  /** TLV 0x08 右侧自定义胶囊（1..3 颗，仅用于联机视觉测试） */
+  customChips?: AgentTestChip[];
 }
 
 /**
@@ -249,6 +261,7 @@ export function buildDefaultAppearance(now: Date = new Date()): AppearanceConfig
     startupBeep: true,
 
     agentStyle: {
+      stateId: 1,
       statusTitle: '工作中',
       sourceLabel: 'Codex',
       dotHex: '#58b4ff',
@@ -257,6 +270,22 @@ export function buildDefaultAppearance(now: Date = new Date()): AppearanceConfig
       barHex: '#45b7ff',
       textTopHex: '#ffffff',
       textBottomHex: '#86d2ff',
+      customChips: [
+        {
+          iconKind: 1,
+          text: 'Codex',
+          bgHex: '#21252b',
+          fgHex: '#ffffff',
+          accentHex: '#58b4ff',
+        },
+        {
+          iconKind: 2,
+          text: '15s',
+          bgHex: '#21252b',
+          fgHex: '#ffffff',
+          accentHex: '#ffffff',
+        },
+      ],
     },
 
     fontA: "'Chakra Petch'",
