@@ -2,7 +2,7 @@
 
 > 本文件保持精简（不超过 80 行）；已完成里程碑归档至 `docs/archive/`。
 
-## 当前状态（2026-12-01）
+## 当前状态（2026-12-01 基线；2026-12-06 更新 daemon 发布状态）
 
 - **所处阶段**：Phase 3 云端、管理后台与工坊体验迭代已全部完成（`peekbit-studio` 已接入 `https://api.peekbit.aoangen.top`，并通过 GitHub Actions 自动部署至 `https://peekbit.aoangen.top`）。
 - **已落地并实机验证的能力**：
@@ -17,7 +17,7 @@
 - **验证状态**：`npm run check`（`arch-guard` + `spec-sync-check` + `typecheck` + `vitest` 11/11 + `vite build`）全绿。
 - **移动端现状记录（非主线）**：主线聚焦桌面端浏览器（Web Serial）与 `peekbit-daemon` 上位机联动；已预留 `WebUsbCdcTransport`（桌面端优先走 Web Serial，完全不受影响）。实测 Android Chrome/Edge 新版暴露的 `navigator.serial` 仅支持蓝牙串口且移动端 USB 兼容碎片化严重，暂不投入移动端浏览器直连适配；后续若有便携需求，优先考虑移动端响应式布局 + Android 轻量化 WebView 套壳（原生 `usb-serial-for-android` 桥接）。
 
-## 后续里程碑
+## 里程碑状态
 
-- **Phase 4（桌面伴侣）**：启动 `peekbit-daemon`（C# / .NET 10 常驻后台、Local Bridge `127.0.0.1:17307`、`Agent_Status_Runtime` SSE 与槽位播放规则调度）。
+- **Phase 4（桌面伴侣）已完成**：`peekbit-daemon` 已切换 `Rust + Tauri v2`（ADR-013），v0.1.4 已通过 tag 驱动自动更新链路发布；Local Bridge `127.0.0.1:17307` 与 `Agent_Status_Runtime` SSE 消费已落地。
 - **远期可选（移动端）**：Studio 窄屏响应式布局 + Android 原生 USB 桥接壳 App。
