@@ -424,11 +424,21 @@ export class PeekBitClient {
     config: SyncAppearancePayload,
     features: number = UFW1_FEATURES.ALL_V2,
   ): Promise<void> {
-    await this.sendChecked(
-      UFW1_CMD.SET_HOME,
-      buildSetHomePayload(config.skin, config.homeTags),
-      2000,
-    ).catch(() => {});
+    try {
+      await this.sendChecked(
+        UFW1_CMD.SET_HOME,
+        buildSetHomePayload(config.skin, config.homeTags),
+        2000,
+      );
+    } catch {
+      if (config.skin >= 2) {
+        await this.sendChecked(
+          UFW1_CMD.SET_HOME,
+          buildSetHomePayload(0, config.homeTags),
+          2000,
+        ).catch(() => {});
+      }
+    }
 
     await this.sendChecked(
       UFW1_CMD.SET_CLOCK_ANIM,

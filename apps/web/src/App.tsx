@@ -568,8 +568,18 @@ export function App() {
         const slotIdx = customSlotIndexFromWireId(id);
         return slotIdx !== null && validCustomSlots.has(slotIdx);
       });
+      const hwFontSlot = activeFontSlot >= 2 ? ((activeFontSlot - 2) as 0 | 1) : null;
+      const hwFontCrc =
+        hwFontSlot !== null
+          ? deviceFontCrcsRef.current[hwFontSlot] || fontSlots[activeFontSlot]?.crc32c || 0
+          : 0;
+      const effectiveSkin = hwFontSlot !== null && hwFontCrc === 0 ? 0 : activeFontSlot;
+      if (effectiveSkin !== activeFontSlot) {
+        setActiveFontSlot(0);
+        setConfig((prev) => ({ ...prev, skin: 0, fontA: "'Chakra Petch'" }));
+      }
       await device.syncAppearance({
-        skin: activeFontSlot,
+        skin: effectiveSkin,
         homeTags: config.homeTags,
         minuteFaceEnabled: config.minuteFaceEnabled,
         minuteTriggerSecond: config.minuteTriggerSecond,
@@ -577,7 +587,7 @@ export function App() {
         animation: config.animation,
         savedOrientation: config.savedOrientation,
         durationSeconds: config.durationSeconds,
-        fontCrc: fontSlots[activeFontSlot]?.crc32c ?? 0,
+        fontCrc: effectiveSkin >= 2 ? hwFontCrc : 0,
         minuteFacePlan:
           sanitizedMinutePlan.length > 0 ? sanitizedMinutePlan : [FACE_WIRE_AUTO],
         facePackCrc: deviceMediaCrcRef.current ?? 0,
@@ -1698,6 +1708,7 @@ export function App() {
             const hwSlot = (idx === 3 ? 1 : 0) as 0 | 1;
             if (isConnected) {
               await device.clearFontSlot(hwSlot);
+              deviceFontCrcsRef.current[hwSlot] = 0;
             }
             setFontSlots((prev) =>
               prev.map((s, i) =>
