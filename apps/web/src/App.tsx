@@ -1388,7 +1388,7 @@ export function App() {
       {/* 顶栏 */}
       <header className="topbar">
         <div className="brand">
-          <div className="logo" />
+          <img className="logo" src="./logo.png" alt="PeekBit" draggable={false} />
           <div>
             <b>PeekBit</b>
           </div>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Download,
@@ -114,6 +115,90 @@ function AnimatedMediaThumb({
   );
 }
 
+function InteractiveMediaTile({
+  media,
+  onAppend,
+}: {
+  media: ResolvedCommunityMedia;
+  onAppend: () => void;
+}) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [anchor, setAnchor] = useState<{
+    x: number;
+    y: number;
+    placeBelow: boolean;
+  } | null>(null);
+  const frameUrl = useAnimatedFrameUrl(media.previewUrls, media.fps);
+  const frameCount = media.frames?.length ?? media.previewUrls?.length ?? 1;
+
+  const handleEnter = () => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const placeBelow = rect.top < 175;
+    setAnchor({
+      x: rect.left + rect.width / 2,
+      y: placeBelow ? rect.bottom + 10 : rect.top - 10,
+      placeBelow,
+    });
+  };
+
+  return (
+    <div
+      ref={wrapRef}
+      className="cm-media-tile-wrap"
+      onMouseEnter={handleEnter}
+      onMouseLeave={() => setAnchor(null)}
+    >
+      <AnimatedMediaThumb media={media} size="tile" />
+      <button
+        type="button"
+        className="cm-media-dl-badge"
+        title="追加到媒体槽"
+        aria-label="追加到媒体槽"
+        onClick={(e) => {
+          e.stopPropagation();
+          setAnchor(null);
+          onAppend();
+        }}
+      >
+        <Download style={{ width: 10, height: 10 }} />
+      </button>
+
+      {anchor &&
+        createPortal(
+          <div
+            className={`cm-media-popover${anchor.placeBelow ? ' below' : ''}`}
+            style={{ left: anchor.x, top: anchor.y }}
+          >
+            <div className="cm-media-popover-stage">
+              {frameUrl ? (
+                <img
+                  src={frameUrl}
+                  alt={media.name || '媒体预览'}
+                  className="cm-media-popover-img"
+                  draggable={false}
+                />
+              ) : media.sprite ? (
+                <div className={`cm-media-spr${media.isGif ? ' anim' : ''}`}>
+                  <PixelSprite name={media.sprite} />
+                </div>
+              ) : null}
+            </div>
+            <div className="cm-media-popover-meta">
+              <span>
+                {media.isGif
+                  ? `${frameCount > 1 ? `${frameCount} 帧 ` : ''}GIF${media.fps > 0 ? ` · ${media.fps}fps` : ''}`
+                  : '静态图片'}
+              </span>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
 /**
  * 使用实际字体（SFNT v2 真实 1bpp 点阵或字体族）渲染时钟预览：
  * - 非紧凑（独立字体卡）：纯黑时钟舞台 + 0-9 全字形
@@ -122,16 +207,34 @@ function AnimatedMediaThumb({
 function FontClockPreview({
   font,
   compact = false,
+  onAppend,
 }: {
   font: ResolvedCommunityFont;
   compact?: boolean;
+  onAppend?: () => void;
 }) {
   const hasGlyphs = Boolean(font.glyphUrls && font.glyphUrls.length === 10);
   const clockDigits = [0, 1, 4, 8];
 
   if (compact) {
     return (
-      <div className="cm-font-chip" title={font.name || '自定义字体'}>
+      <div
+        className={`cm-font-chip${onAppend ? ' interactive' : ''}`}
+        title={onAppend ? `点击追加「${font.name || '自定义字体'}」到控制台` : font.name || '自定义字体'}
+        role={onAppend ? 'button' : undefined}
+        tabIndex={onAppend ? 0 : undefined}
+        onClick={onAppend}
+        onKeyDown={
+          onAppend
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onAppend();
+                }
+              }
+            : undefined
+        }
+      >
         <div className="cm-font-clock compact">
           {hasGlyphs ? (
             <>
@@ -154,6 +257,11 @@ function FontClockPreview({
           )}
         </div>
         {font.name && <span className="cm-font-chip-name">{font.name}</span>}
+        {onAppend && (
+          <span className="cm-font-dl" aria-hidden="true">
+            <Download style={{ width: 12, height: 12 }} />
+          </span>
+        )}
       </div>
     );
   }
@@ -662,6 +770,7 @@ export function CommunityPanel({
                                   key={f.slotIndex}
                                   font={f}
                                   compact
+                                  onAppend={() => onAppendCommunityFont(item, f)}
                                 />
                               ))}
                             </div>
@@ -674,10 +783,10 @@ export function CommunityPanel({
                             </span>
                             <div className="cm-media-strip">
                               {mediaItems.map((m, idx) => (
-                                <AnimatedMediaThumb
+                                <InteractiveMediaTile
                                   key={`${m.slotIndex}-${idx}`}
                                   media={m}
-                                  size="tile"
+                                  onAppend={() => onAppendCommunityMedia(item, m)}
                                 />
                               ))}
                             </div>
