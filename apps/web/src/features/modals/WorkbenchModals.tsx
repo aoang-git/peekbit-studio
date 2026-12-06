@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Download,
+  ExternalLink,
+  Globe,
   RotateCcw,
   ShieldCheck,
   Trash2,
@@ -82,6 +84,7 @@ export function DownloadsModal({
   const [items, setItems] = useState<DownloadFileRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -166,87 +169,194 @@ export function DownloadsModal({
             items.map((item) => {
               const ext = extractFileExtLabel(item.fileName);
               const href = httpCloudProvider.getDownloadFileUrl(item);
+              const hasLinks = Boolean(item.websiteUrl || item.githubUrl);
+              const hasImages = Boolean(item.images && item.images.length > 0);
               return (
                 <div
                   key={item.id}
                   style={{
                     display: 'flex',
-                    alignItems: 'center',
-                    gap: 12,
+                    flexDirection: 'column',
+                    gap: 10,
                     padding: '12px 14px',
                     borderRadius: 12,
                     border: '1px solid var(--line)',
                     background: 'var(--panel-2)',
                   }}
                 >
-                  <div
-                    className="mono"
-                    style={{
-                      minWidth: 44,
-                      height: 36,
-                      padding: '0 6px',
-                      borderRadius: 9,
-                      background: 'var(--accent-soft)',
-                      color: 'var(--accent)',
-                      border: '1px solid color-mix(in srgb, var(--accent) 32%, transparent)',
-                      display: 'grid',
-                      placeItems: 'center',
-                      fontSize: 10.5,
-                      fontWeight: 700,
-                      flex: 'none',
-                    }}
-                  >
-                    {ext}
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                     <div
                       className="mono"
                       style={{
+                        minWidth: 44,
+                        height: 36,
+                        padding: '0 6px',
+                        borderRadius: 9,
+                        background: 'var(--accent-soft)',
+                        color: 'var(--accent)',
+                        border: '1px solid color-mix(in srgb, var(--accent) 32%, transparent)',
+                        display: 'grid',
+                        placeItems: 'center',
+                        fontSize: 10.5,
                         fontWeight: 700,
-                        fontSize: 13.5,
-                        color: 'var(--text)',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
+                        flex: 'none',
                       }}
-                      title={item.fileName}
                     >
-                      {item.fileName}
+                      {ext}
                     </div>
-                    {item.description && (
+                    <div style={{ flex: 1, minWidth: 0 }}>
                       <div
+                        className="mono"
                         style={{
-                          fontSize: 12,
-                          color: 'var(--text-2)',
-                          marginTop: 2,
-                          lineHeight: 1.45,
+                          fontWeight: 700,
+                          fontSize: 13.5,
+                          color: 'var(--text)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
                         }}
+                        title={item.fileName}
                       >
-                        {item.description}
+                        {item.fileName}
                       </div>
-                    )}
+                      {item.description && (
+                        <div
+                          style={{
+                            fontSize: 12,
+                            color: 'var(--text-2)',
+                            marginTop: 2,
+                            lineHeight: 1.45,
+                          }}
+                        >
+                          {item.description}
+                        </div>
+                      )}
+                      {hasLinks && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+                          {item.websiteUrl && (
+                            <a
+                              href={item.websiteUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn xs ghost"
+                              style={{ textDecoration: 'none', padding: '2px 8px' }}
+                            >
+                              <Globe style={{ width: 11, height: 11 }} />
+                              官网
+                              <ExternalLink style={{ width: 10, height: 10, opacity: 0.7 }} />
+                            </a>
+                          )}
+                          {item.githubUrl && (
+                            <a
+                              href={item.githubUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn xs ghost"
+                              style={{ textDecoration: 'none', padding: '2px 8px' }}
+                            >
+                              GitHub
+                              <ExternalLink style={{ width: 10, height: 10, opacity: 0.7 }} />
+                            </a>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <div
+                      className="mono muted"
+                      style={{ fontSize: 11.5, flex: 'none', textAlign: 'right' }}
+                    >
+                      {formatDownloadSize(item.fileSize)}
+                    </div>
+                    <a
+                      className="btn sm primary"
+                      href={href}
+                      download={item.fileName}
+                      style={{ textDecoration: 'none', flex: 'none' }}
+                    >
+                      <Download className="ic" style={{ width: 13, height: 13 }} />
+                      下载
+                    </a>
                   </div>
-                  <div
-                    className="mono muted"
-                    style={{ fontSize: 11.5, flex: 'none', textAlign: 'right' }}
-                  >
-                    {formatDownloadSize(item.fileSize)}
-                  </div>
-                  <a
-                    className="btn sm primary"
-                    href={href}
-                    download={item.fileName}
-                    style={{ textDecoration: 'none', flex: 'none' }}
-                  >
-                    <Download className="ic" style={{ width: 13, height: 13 }} />
-                    下载
-                  </a>
+
+                  {hasImages && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                        paddingTop: 8,
+                        borderTop: '1px dashed var(--line)',
+                      }}
+                    >
+                      {item.images!.map((img) => {
+                        const imgUrl = httpCloudProvider.getDownloadImageUrl(img);
+                        return (
+                          <button
+                            key={img.sha256}
+                            type="button"
+                            title="点击放大查看"
+                            onClick={() => setLightboxUrl(imgUrl)}
+                            style={{
+                              width: 72,
+                              height: 72,
+                              padding: 0,
+                              borderRadius: 8,
+                              overflow: 'hidden',
+                              border: '1px solid var(--line-2)',
+                              background: 'var(--panel)',
+                              cursor: 'zoom-in',
+                              flex: 'none',
+                            }}
+                          >
+                            <img
+                              src={imgUrl}
+                              alt={item.fileName}
+                              style={{
+                                width: '100%',
+                                height: '100%',
+                                objectFit: 'cover',
+                                display: 'block',
+                              }}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })
           )}
         </div>
       </div>
+
+      {lightboxUrl && (
+        <div
+          onClick={() => setLightboxUrl(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 10000,
+            background: 'rgba(0, 0, 0, 0.78)',
+            display: 'grid',
+            placeItems: 'center',
+            padding: 24,
+            cursor: 'zoom-out',
+          }}
+        >
+          <img
+            src={lightboxUrl}
+            alt="放大预览"
+            style={{
+              maxWidth: '90vw',
+              maxHeight: '86vh',
+              borderRadius: 12,
+              boxShadow: '0 20px 60px rgba(0, 0, 0, 0.55)',
+              background: '#fff',
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -1101,28 +1211,46 @@ export function FontTunerModal({
     };
   }, [open, slotIndex, existingSlot]);
 
-  const rasterized: RasterizedSfntResult | null = useMemo(() => {
-    if (!open) return null;
+  const [rasterized, setRasterized] = useState<RasterizedSfntResult | null>(null);
+  const rasterizedKeyRef = useRef<string>('');
+  const currentParamsKey = `${selectedFf}|${fontSize}|${scaleX}|${weight}|${offsetY}|${threshold}|${dirty ? 1 : 0}`;
+
+  useEffect(() => {
+    if (!open) {
+      setRasterized(null);
+      rasterizedKeyRef.current = '';
+      return;
+    }
     if (!dirty && existingSlot?.sfntBytes && existingSlot.glyphUrls?.length === 10) {
-      return {
+      setRasterized({
         sfntBytes: existingSlot.sfntBytes,
         crc32c: existingSlot.crc32c ?? 0,
         glyphUrls: existingSlot.glyphUrls,
         previewStripUrl: existingSlot.previewStripUrl ?? '',
-      };
-    }
-    try {
-      return rasterizeFontToSfnt({
-        fontFamily: selectedFf,
-        fontSize,
-        scaleX,
-        weight,
-        offsetY,
-        threshold,
       });
-    } catch {
-      return null;
+      rasterizedKeyRef.current = currentParamsKey;
+      return;
     }
+
+    const delay = rasterizedKeyRef.current === '' ? 0 : 60;
+    const timer = window.setTimeout(() => {
+      try {
+        const res = rasterizeFontToSfnt({
+          fontFamily: selectedFf,
+          fontSize,
+          scaleX,
+          weight,
+          offsetY,
+          threshold,
+        });
+        rasterizedKeyRef.current = currentParamsKey;
+        setRasterized(res);
+      } catch {
+        setRasterized(null);
+      }
+    }, delay);
+
+    return () => window.clearTimeout(timer);
   }, [
     open,
     dirty,
@@ -1133,7 +1261,38 @@ export function FontTunerModal({
     weight,
     offsetY,
     threshold,
+    currentParamsKey,
   ]);
+
+  const DEFAULT_FONT_PARAMS = {
+    fontSize: 74,
+    scaleX: 1.0,
+    weight: 700,
+    offsetY: 2,
+    threshold: 115,
+  };
+
+  const hasOriginalFont =
+    Boolean(rawFontFile) ||
+    Boolean(existingSlot?.source) ||
+    !existingSlot?.sfntBytes ||
+    dirty;
+
+  const isDefaultParams =
+    fontSize === DEFAULT_FONT_PARAMS.fontSize &&
+    Math.round(scaleX * 100) === Math.round(DEFAULT_FONT_PARAMS.scaleX * 100) &&
+    weight === DEFAULT_FONT_PARAMS.weight &&
+    offsetY === DEFAULT_FONT_PARAMS.offsetY &&
+    threshold === DEFAULT_FONT_PARAMS.threshold;
+
+  const handleResetParams = () => {
+    setFontSize(DEFAULT_FONT_PARAMS.fontSize);
+    setScaleX(DEFAULT_FONT_PARAMS.scaleX);
+    setWeight(DEFAULT_FONT_PARAMS.weight);
+    setOffsetY(DEFAULT_FONT_PARAMS.offsetY);
+    setThreshold(DEFAULT_FONT_PARAMS.threshold);
+    setDirty(true);
+  };
 
   if (!open) return null;
 
@@ -1151,15 +1310,29 @@ export function FontTunerModal({
   };
 
   const buildSlotItem = (): FontSlotItem | null => {
-    if (!rasterized) return null;
+    let latest = rasterized;
+    if (!latest || rasterizedKeyRef.current !== currentParamsKey) {
+      try {
+        latest = rasterizeFontToSfnt({
+          fontFamily: selectedFf,
+          fontSize,
+          scaleX,
+          weight,
+          offsetY,
+          threshold,
+        });
+      } catch {
+        return null;
+      }
+    }
     return {
       builtin: false,
       name: customName,
       ff: selectedFf,
-      sfntBytes: rasterized.sfntBytes,
-      crc32c: rasterized.crc32c,
-      previewStripUrl: rasterized.previewStripUrl,
-      glyphUrls: rasterized.glyphUrls,
+      sfntBytes: latest.sfntBytes,
+      crc32c: latest.crc32c,
+      previewStripUrl: latest.previewStripUrl,
+      glyphUrls: latest.glyphUrls,
       source: {
         fileName: rawFontFile?.fileName,
         rawBytes: rawFontFile?.rawBytes,
@@ -1307,6 +1480,7 @@ export function FontTunerModal({
                 timeText={timeText}
                 config={config}
                 override={{ sf: selectedFf }}
+                customGlyphUrls={rasterized?.glyphUrls}
               />
             </div>
 
@@ -1391,13 +1565,41 @@ export function FontTunerModal({
             </div>
 
             {/* 真实光栅化微调参数 */}
-            <div className="cfg" style={{ gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ fontSize: 12, fontWeight: 700 }}>光栅化微调参数</span>
+              {hasOriginalFont && (
+                <button
+                  type="button"
+                  className="btn xs ghost"
+                  disabled={isDefaultParams}
+                  onClick={handleResetParams}
+                  title="恢复默认光栅化参数"
+                >
+                  <RotateCcw style={{ width: 11, height: 11 }} />
+                  恢复默认参数
+                </button>
+              )}
+            </div>
+            {!hasOriginalFont && (
+              <div className="muted" style={{ fontSize: 11, marginTop: -6 }}>
+                当前为设备回读点阵，无原始字体文件，不支持参数微调；导入本地字体或选用内置预设后可调整
+              </div>
+            )}
+            <div
+              className="cfg"
+              style={{
+                gap: 8,
+                opacity: hasOriginalFont ? 1 : 0.5,
+                pointerEvents: hasOriginalFont ? 'auto' : 'none',
+              }}
+            >
               <div className="cfg-row">
                 <label>字号</label>
                 <input
                   type="range"
                   min={48}
                   max={96}
+                  disabled={!hasOriginalFont}
                   value={fontSize}
                   onChange={(e) => {
                     setFontSize(Number(e.target.value));
@@ -1412,6 +1614,7 @@ export function FontTunerModal({
                   type="range"
                   min={60}
                   max={130}
+                  disabled={!hasOriginalFont}
                   value={Math.round(scaleX * 100)}
                   onChange={(e) => {
                     setScaleX(Number(e.target.value) / 100);
@@ -1427,6 +1630,7 @@ export function FontTunerModal({
                   min={400}
                   max={900}
                   step={100}
+                  disabled={!hasOriginalFont}
                   value={weight}
                   onChange={(e) => {
                     setWeight(Number(e.target.value));
@@ -1441,6 +1645,7 @@ export function FontTunerModal({
                   type="range"
                   min={-16}
                   max={16}
+                  disabled={!hasOriginalFont}
                   value={offsetY}
                   onChange={(e) => {
                     setOffsetY(Number(e.target.value));
@@ -1455,6 +1660,7 @@ export function FontTunerModal({
                   type="range"
                   min={30}
                   max={220}
+                  disabled={!hasOriginalFont}
                   value={threshold}
                   onChange={(e) => {
                     setThreshold(Number(e.target.value));

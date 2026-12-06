@@ -155,6 +155,13 @@ export interface AdminUserRecord {
   lastLoginAt: number | null;
 }
 
+export interface DownloadImageRecord {
+  sha256: string;
+  mimeType: string;
+  url: string;
+  directPath: string;
+}
+
 export interface DownloadFileRecord {
   id: number;
   fileName: string;
@@ -162,6 +169,9 @@ export interface DownloadFileRecord {
   mimeType: string;
   fileSha256: string;
   fileSize: number;
+  websiteUrl?: string;
+  githubUrl?: string;
+  images?: DownloadImageRecord[];
   downloadsCount: number;
   sortOrder: number;
   downloadUrl: string;

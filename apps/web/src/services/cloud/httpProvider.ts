@@ -470,6 +470,11 @@ export class HttpCloudProvider implements ICloudProvider {
     return `${base}${item.directDownloadPath}`;
   }
 
+  getDownloadImageUrl(img: { directPath: string }): string {
+    const base = getCloudApiBase().replace(/\/+$/, '');
+    return `${base}${img.directPath}`;
+  }
+
   async adminListDownloads(): Promise<DownloadFileRecord[]> {
     const data = await apiFetch<{ items: DownloadFileRecord[] }>('/v1/admin/downloads');
     return data.items;
@@ -479,12 +484,22 @@ export class HttpCloudProvider implements ICloudProvider {
     file: File;
     fileName?: string;
     description?: string;
+    websiteUrl?: string;
+    githubUrl?: string;
+    images?: File[];
     sortOrder?: number;
   }): Promise<DownloadFileRecord> {
     const form = new FormData();
     form.append('file', payload.file);
     if (payload.fileName?.trim()) form.append('fileName', payload.fileName.trim());
     if (payload.description !== undefined) form.append('description', payload.description.trim());
+    if (payload.websiteUrl?.trim()) form.append('websiteUrl', payload.websiteUrl.trim());
+    if (payload.githubUrl?.trim()) form.append('githubUrl', payload.githubUrl.trim());
+    if (payload.images?.length) {
+      for (const img of payload.images) {
+        form.append('images', img);
+      }
+    }
     if (payload.sortOrder !== undefined) form.append('sortOrder', String(payload.sortOrder));
     const data = await apiFetch<{ item: DownloadFileRecord }>('/v1/admin/downloads', {
       method: 'POST',
@@ -499,14 +514,32 @@ export class HttpCloudProvider implements ICloudProvider {
       file?: File;
       fileName?: string;
       description?: string;
+      websiteUrl?: string;
+      githubUrl?: string;
+      keepImageSha256s?: string[];
+      images?: File[];
       sortOrder?: number;
     },
   ): Promise<DownloadFileRecord> {
-    if (payload.file) {
+    const needsMultipart =
+      Boolean(payload.file) ||
+      Boolean(payload.images?.length) ||
+      payload.keepImageSha256s !== undefined;
+    if (needsMultipart) {
       const form = new FormData();
-      form.append('file', payload.file);
+      if (payload.file) form.append('file', payload.file);
       if (payload.fileName !== undefined) form.append('fileName', payload.fileName.trim());
       if (payload.description !== undefined) form.append('description', payload.description.trim());
+      if (payload.websiteUrl !== undefined) form.append('websiteUrl', payload.websiteUrl.trim());
+      if (payload.githubUrl !== undefined) form.append('githubUrl', payload.githubUrl.trim());
+      if (payload.keepImageSha256s !== undefined) {
+        form.append('keepImageSha256s', JSON.stringify(payload.keepImageSha256s));
+      }
+      if (payload.images?.length) {
+        for (const img of payload.images) {
+          form.append('images', img);
+        }
+      }
       if (payload.sortOrder !== undefined) form.append('sortOrder', String(payload.sortOrder));
       const data = await apiFetch<{ item: DownloadFileRecord }>(`/v1/admin/downloads/${id}`, {
         method: 'PATCH',
@@ -520,6 +553,8 @@ export class HttpCloudProvider implements ICloudProvider {
       body: JSON.stringify({
         fileName: payload.fileName,
         description: payload.description,
+        websiteUrl: payload.websiteUrl,
+        githubUrl: payload.githubUrl,
         sortOrder: payload.sortOrder,
       }),
     });

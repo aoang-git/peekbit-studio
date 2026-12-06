@@ -64,13 +64,22 @@ export function AdminConsoleModal({
   const [dlFile, setDlFile] = useState<File | null>(null);
   const [dlFileName, setDlFileName] = useState('');
   const [dlDescription, setDlDescription] = useState('');
+  const [dlWebsiteUrl, setDlWebsiteUrl] = useState('');
+  const [dlGithubUrl, setDlGithubUrl] = useState('');
+  const [dlImages, setDlImages] = useState<File[]>([]);
   const [dlUploading, setDlUploading] = useState(false);
   const dlFileInputRef = useRef<HTMLInputElement | null>(null);
+  const dlImagesInputRef = useRef<HTMLInputElement | null>(null);
   const [editingDlId, setEditingDlId] = useState<number | null>(null);
   const [editDlName, setEditDlName] = useState('');
   const [editDlDesc, setEditDlDesc] = useState('');
+  const [editDlWebsiteUrl, setEditDlWebsiteUrl] = useState('');
+  const [editDlGithubUrl, setEditDlGithubUrl] = useState('');
+  const [editKeepImageSha256s, setEditKeepImageSha256s] = useState<string[]>([]);
+  const [editNewImages, setEditNewImages] = useState<File[]>([]);
   const [editDlFile, setEditDlFile] = useState<File | null>(null);
   const editDlFileInputRef = useRef<HTMLInputElement | null>(null);
+  const editDlImagesInputRef = useRef<HTMLInputElement | null>(null);
 
   // 新增固件形态表单
   const [showNewApp, setShowNewApp] = useState(false);
@@ -218,11 +227,17 @@ export function AdminConsoleModal({
         file: dlFile,
         fileName: dlFileName.trim() || dlFile.name,
         description: dlDescription.trim(),
+        websiteUrl: dlWebsiteUrl.trim() || undefined,
+        githubUrl: dlGithubUrl.trim() || undefined,
+        images: dlImages.length > 0 ? dlImages : undefined,
       });
       onNotify(`已上传资源文件：${created.fileName}`);
       setDlFile(null);
       setDlFileName('');
       setDlDescription('');
+      setDlWebsiteUrl('');
+      setDlGithubUrl('');
+      setDlImages([]);
       await refreshAll();
       onChanged();
     } catch (err) {
@@ -242,10 +257,15 @@ export function AdminConsoleModal({
         file: editDlFile ?? undefined,
         fileName: editDlName.trim(),
         description: editDlDesc.trim(),
+        websiteUrl: editDlWebsiteUrl.trim(),
+        githubUrl: editDlGithubUrl.trim(),
+        keepImageSha256s: editKeepImageSha256s,
+        images: editNewImages.length > 0 ? editNewImages : undefined,
       });
       onNotify('资源文件已更新');
       setEditingDlId(null);
       setEditDlFile(null);
+      setEditNewImages([]);
       await refreshAll();
       onChanged();
     } catch (err) {
@@ -608,7 +628,21 @@ export function AdminConsoleModal({
                     onChange={(e) => setDlDescription(e.target.value)}
                   />
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <input
+                    className="input"
+                    placeholder="可选：官网链接（https://...）"
+                    value={dlWebsiteUrl}
+                    onChange={(e) => setDlWebsiteUrl(e.target.value)}
+                  />
+                  <input
+                    className="input"
+                    placeholder="可选：GitHub 地址（https://github.com/...）"
+                    value={dlGithubUrl}
+                    onChange={(e) => setDlGithubUrl(e.target.value)}
+                  />
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="btn sm"
@@ -636,6 +670,28 @@ export function AdminConsoleModal({
                   />
                   <button
                     type="button"
+                    className="btn sm ghost"
+                    onClick={() => dlImagesInputRef.current?.click()}
+                  >
+                    <Plus className="ic" style={{ width: 13, height: 13 }} />
+                    附加图片（实物图/二维码，{dlImages.length}/6）
+                  </button>
+                  <input
+                    ref={dlImagesInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    multiple
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const picked = Array.from(e.target.files ?? []);
+                      if (picked.length > 0) {
+                        setDlImages((prev) => [...prev, ...picked].slice(0, 6));
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
                     className="btn sm primary"
                     style={{ marginLeft: 'auto' }}
                     disabled={!dlFile || dlUploading}
@@ -645,6 +701,36 @@ export function AdminConsoleModal({
                     {dlUploading ? '上传中…' : '上传文件'}
                   </button>
                 </div>
+                {dlImages.length > 0 && (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {dlImages.map((img, idx) => (
+                      <span
+                        key={`${img.name}-${idx}`}
+                        className="chip"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                      >
+                        <span>{img.name}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDlImages((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          style={{
+                            border: 0,
+                            background: 'none',
+                            color: 'var(--muted)',
+                            cursor: 'pointer',
+                            padding: 0,
+                            display: 'inline-flex',
+                          }}
+                          title="移除图片"
+                        >
+                          <X style={{ width: 11, height: 11 }} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -690,7 +776,106 @@ export function AdminConsoleModal({
                                 onChange={(e) => setEditDlDesc(e.target.value)}
                               />
                             </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <div
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: '1fr 1fr',
+                                gap: 8,
+                              }}
+                            >
+                              <input
+                                className="input"
+                                placeholder="可选：官网链接（https://...）"
+                                value={editDlWebsiteUrl}
+                                onChange={(e) => setEditDlWebsiteUrl(e.target.value)}
+                              />
+                              <input
+                                className="input"
+                                placeholder="可选：GitHub 地址（https://github.com/...）"
+                                value={editDlGithubUrl}
+                                onChange={(e) => setEditDlGithubUrl(e.target.value)}
+                              />
+                            </div>
+                            {((item.images ?? []).some((img) =>
+                              editKeepImageSha256s.includes(img.sha256),
+                            ) ||
+                              editNewImages.length > 0) && (
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                                {(item.images ?? [])
+                                  .filter((img) => editKeepImageSha256s.includes(img.sha256))
+                                  .map((img) => (
+                                    <div
+                                      key={img.sha256}
+                                      style={{
+                                        position: 'relative',
+                                        width: 44,
+                                        height: 44,
+                                        borderRadius: 6,
+                                        overflow: 'hidden',
+                                        border: '1px solid var(--line)',
+                                      }}
+                                    >
+                                      <img
+                                        src={httpCloudProvider.getDownloadImageUrl(img)}
+                                        alt="已上传图片"
+                                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                      />
+                                      <button
+                                        type="button"
+                                        title="移除该图片"
+                                        onClick={() =>
+                                          setEditKeepImageSha256s((prev) =>
+                                            prev.filter((s) => s !== img.sha256),
+                                          )
+                                        }
+                                        style={{
+                                          position: 'absolute',
+                                          top: 2,
+                                          right: 2,
+                                          width: 15,
+                                          height: 15,
+                                          borderRadius: 999,
+                                          border: 0,
+                                          background: 'rgba(0,0,0,0.72)',
+                                          color: '#fff',
+                                          display: 'grid',
+                                          placeItems: 'center',
+                                          cursor: 'pointer',
+                                          padding: 0,
+                                        }}
+                                      >
+                                        <X style={{ width: 10, height: 10 }} />
+                                      </button>
+                                    </div>
+                                  ))}
+                                {editNewImages.map((img, idx) => (
+                                  <span
+                                    key={`${img.name}-${idx}`}
+                                    className="chip"
+                                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                                  >
+                                    <span>+{img.name}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditNewImages((prev) => prev.filter((_, i) => i !== idx))
+                                      }
+                                      style={{
+                                        border: 0,
+                                        background: 'none',
+                                        color: 'var(--muted)',
+                                        cursor: 'pointer',
+                                        padding: 0,
+                                        display: 'inline-flex',
+                                      }}
+                                    >
+                                      <X style={{ width: 11, height: 11 }} />
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                               <button
                                 type="button"
                                 className="btn xs"
@@ -712,6 +897,29 @@ export function AdminConsoleModal({
                                   e.target.value = '';
                                 }}
                               />
+                              <button
+                                type="button"
+                                className="btn xs ghost"
+                                onClick={() => editDlImagesInputRef.current?.click()}
+                              >
+                                <Plus style={{ width: 12, height: 12 }} />
+                                添加图片（{editKeepImageSha256s.length + editNewImages.length}/6）
+                              </button>
+                              <input
+                                ref={editDlImagesInputRef}
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp,image/gif"
+                                multiple
+                                style={{ display: 'none' }}
+                                onChange={(e) => {
+                                  const picked = Array.from(e.target.files ?? []);
+                                  const remain = Math.max(0, 6 - editKeepImageSha256s.length);
+                                  if (picked.length > 0 && remain > 0) {
+                                    setEditNewImages((prev) => [...prev, ...picked].slice(0, remain));
+                                  }
+                                  e.target.value = '';
+                                }}
+                              />
                               <span className="spacer" />
                               <button
                                 type="button"
@@ -719,6 +927,7 @@ export function AdminConsoleModal({
                                 onClick={() => {
                                   setEditingDlId(null);
                                   setEditDlFile(null);
+                                  setEditNewImages([]);
                                 }}
                               >
                                 取消
@@ -755,6 +964,21 @@ export function AdminConsoleModal({
                                   {item.description}
                                 </div>
                               )}
+                              {(item.websiteUrl || item.githubUrl || (item.images?.length ?? 0) > 0) && (
+                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                                  {item.websiteUrl && (
+                                    <span className="chip" style={{ fontSize: 10.5 }}>官网</span>
+                                  )}
+                                  {item.githubUrl && (
+                                    <span className="chip" style={{ fontSize: 10.5 }}>GitHub</span>
+                                  )}
+                                  {(item.images?.length ?? 0) > 0 && (
+                                    <span className="chip" style={{ fontSize: 10.5 }}>
+                                      {item.images!.length} 张图片
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                             </div>
                             <button
                               type="button"
@@ -763,6 +987,10 @@ export function AdminConsoleModal({
                                 setEditingDlId(item.id);
                                 setEditDlName(item.fileName);
                                 setEditDlDesc(item.description);
+                                setEditDlWebsiteUrl(item.websiteUrl ?? '');
+                                setEditDlGithubUrl(item.githubUrl ?? '');
+                                setEditKeepImageSha256s((item.images ?? []).map((img) => img.sha256));
+                                setEditNewImages([]);
                                 setEditDlFile(null);
                               }}
                             >
