@@ -89,7 +89,7 @@ export function AuthModal({
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)' }}>
-                用户名（登录名与社区署名二合一）
+                用户名
               </label>
               <input
                 type="text"
@@ -120,7 +120,7 @@ export function AuthModal({
 
             {mode === 'register' && (
               <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.5 }}>
-                用户名仅用于社区发布署名，请牢记设定密码（暂不设邮箱验证与自助找回）。
+                用户名将作为你的登录账号与社区署名，请妥善保存密码。
               </div>
             )}
 

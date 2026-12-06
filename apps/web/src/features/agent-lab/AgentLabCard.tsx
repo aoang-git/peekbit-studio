@@ -179,9 +179,9 @@ export function AgentLabCard({
     <div className="cfg" style={{ gap: 8 }}>
       <h5>
         <Bot className="ic" />
-        Agent 视觉测试
+        Agent 画面预览
         <span className="muted">
-          {supportsCustomTlv ? '0x60 TLV 0x07/0x08 · 仅测试' : '0x60 TLV · 兼容模式'}
+          {supportsCustomTlv ? '仅实时预览' : '基础兼容模式'}
         </span>
       </h5>
 
@@ -235,7 +235,7 @@ export function AgentLabCard({
           <input
             type="color"
             value={agent.textTopHex}
-            title="主字顶部色 (TLV 0x05)"
+            title="状态文字顶部颜色"
             onChange={(e) => {
               const hex = e.target.value;
               patchAgent((prev) => ({ ...prev, textTopHex: hex }));
@@ -244,7 +244,7 @@ export function AgentLabCard({
           <input
             type="color"
             value={agent.textBottomHex}
-            title="主字底部色 (TLV 0x05)"
+            title="状态文字底部颜色"
             onChange={(e) => {
               const hex = e.target.value;
               patchAgent((prev) => ({ ...prev, textBottomHex: hex }));
@@ -253,7 +253,7 @@ export function AgentLabCard({
           <input
             type="color"
             value={agent.barHex}
-            title="底部提示条色 (TLV 0x04)"
+            title="底部提示条颜色"
             onChange={(e) => {
               const hex = e.target.value;
               patchAgent((prev) => ({ ...prev, barHex: hex }));
@@ -425,7 +425,7 @@ export function AgentLabCard({
 
         {!supportsCustomTlv && (
           <div className="muted" style={{ fontSize: 10, lineHeight: 1.4 }}>
-            当前固件未启用 TLV 0x07/0x08，推实机将自动回退为默认标题与来源/计时双胶囊。
+            当前设备固件暂不支持自定义标题与多胶囊，预览时将自动使用默认样式。
           </div>
         )}
       </div>
@@ -441,13 +441,13 @@ export function AgentLabCard({
             hasValidationError
               ? '请先修正超出字库支持范围的字符'
               : isConnected
-                ? '通过 0x60 TLV 向实机推送 15 秒测试画面'
-                : '请先连接实机'
+                ? '在设备上预览当前画面（持续 15 秒）'
+                : '请先连接设备'
           }
           onClick={onPreviewAgentOnDevice}
         >
           <RefreshCw style={{ width: 11, height: 11 }} />
-          推实机测试 (15s)
+          设备预览 (15s)
         </button>
         <button
           type="button"

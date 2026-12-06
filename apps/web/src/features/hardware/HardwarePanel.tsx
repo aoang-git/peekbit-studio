@@ -134,7 +134,7 @@ export function HardwarePanel({
             {session.statusText}
           </span>
           <button className="btn xs ghost" onClick={onReconnectSerial}>
-            {isConnected ? '切换串口' : '连接串口'}
+            {isConnected ? '切换设备' : '连接设备'}
           </button>
         </div>
 
@@ -152,14 +152,14 @@ export function HardwarePanel({
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 12.5 }}>
                   <ShieldAlert className="ic" style={{ color: 'var(--warn)' }} />
-                  检测到纯 Bootloader 救砖恢复态
+                  设备处于固件恢复模式
                 </div>
-                <button className="btn xs" onClick={onExitBootloader} title="发送 RUN_APP 退出 Bootloader">
+                <button className="btn xs" onClick={onExitBootloader} title="退出恢复模式并重启进入系统">
                   返回应用
                 </button>
               </div>
               <p className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
-                可直接拖入下方官方签名 .ufs2 固件包发起恢复，由 Bootloader 硬件验签与容量门控兜底安全。
+                可拖入下方官方固件文件（.ufs2）进行恢复，系统会自动校验固件安全性。
               </p>
             </div>
           )}
@@ -172,13 +172,12 @@ export function HardwarePanel({
 
           {firmwares.length > 0 ? (
             <div className="fw-cards">
-              {firmwares.map((fw, idx) => {
+              {firmwares.map((fw) => {
                 const isCurrent =
                   isConnected &&
                   !isBootloader &&
-                  (hasMatchedFw
-                    ? fw.firmwareId === detectedFwId || fw.id === detectedFwId
-                    : idx === 0);
+                  hasMatchedFw &&
+                  (fw.firmwareId === detectedFwId || fw.id === detectedFwId);
                 const sizeKb =
                   fw.fileSize && fw.fileSize > 0
                     ? `${(fw.fileSize / 1024).toFixed(0)} KB`
@@ -211,9 +210,6 @@ export function HardwarePanel({
 
                     <div className="fw-card-foot">
                       <div className="fw-card-meta">
-                        <span className="fw-appid" title={fw.appId}>
-                          {fw.appId}
-                        </span>
                         {sizeKb && <span className="fw-size">{sizeKb}</span>}
                         {isCurrent && (
                           <span className="fw-cur-pill">
@@ -227,7 +223,7 @@ export function HardwarePanel({
                         onClick={() => onFirmwarePlaceholderClick(fw)}
                       >
                         <Download className="ic" style={{ width: 12, height: 12 }} />
-                        {isCurrent ? '重新烧录' : '在线烧录'}
+                        {isCurrent ? '重新更新' : '在线更新'}
                       </button>
                     </div>
                   </div>
@@ -235,7 +231,7 @@ export function HardwarePanel({
               })}
             </div>
           ) : (
-            <div className="fw-empty">暂无在线固件清单，可使用底部本地 .ufs2 刷入</div>
+            <div className="fw-empty">暂无可用在线固件，可在下方选择本地固件文件（.ufs2）更新</div>
           )}
         </div>
 
@@ -255,11 +251,11 @@ export function HardwarePanel({
                   <div style={{ display: 'flex', gap: 8 }}>
                     <div className="guide-anchor" style={{ flex: 1, display: 'flex' }}>
                       <div className="guide-bubble top accent" role="status">
-                        <span>设备已进入 Bootloader，请点击此处选择串口继续烧录</span>
+                        <span>设备已进入更新模式，请点击此处选择设备端口继续更新</span>
                       </div>
                       <button className="btn sm primary" style={{ flex: 1 }} onClick={onConfirmBootPort}>
                         <RefreshCw className="ic" style={{ width: 13, height: 13 }} />
-                        选择 Bootloader 串口
+                        选择更新端口
                       </button>
                     </div>
                     <button className="btn sm ghost" onClick={onCancelBootPort}>
@@ -267,7 +263,7 @@ export function HardwarePanel({
                     </button>
                   </div>
                   <div className="muted" style={{ fontSize: 11, lineHeight: 1.45 }}>
-                    首次刷机需手动授权一次 Bootloader 串口；授权成功后，后续刷机将自动重连。
+                    首次更新需手动授权一次设备端口，授权后下次将自动连接。
                   </div>
                 </div>
               )}
@@ -292,9 +288,9 @@ export function HardwarePanel({
                 <Upload style={{ width: 15, height: 15 }} />
               </div>
               <div className="ufs2-txt">
-                <div className="ufs2-title">本地 .ufs2 刷入 / 救砖</div>
+                <div className="ufs2-title">本地固件更新 / 恢复</div>
                 <div className="ufs2-sub">
-                  拖拽或选择签名包 · 上限 {Math.round(selectedBoard.bootLayout.maxAppBytes / 1024)} KiB
+                  拖拽或选择 .ufs2 固件 · 上限 {Math.round(selectedBoard.bootLayout.maxAppBytes / 1024)} KB
                 </div>
               </div>
               <button

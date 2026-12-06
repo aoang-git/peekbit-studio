@@ -527,7 +527,7 @@ export function ScreenPreview({
                       }}
                     >
                       <s style={{ background: agent.dotHex }} />
-                      {agent.sourceLabel || 'SRC UNKNOWN'}
+                      {agent.sourceLabel || '未知来源'}
                     </i>
                     <i
                       className="pl"
@@ -552,10 +552,10 @@ export function ScreenPreview({
               <div className="face" />
               <div className="pills col">
                 <i className="pl" style={{ ['--pc' as string]: '#e73831' }}>
-                  11/28
+                  {`${new Date().getMonth() + 1}/${new Date().getDate()}`}
                 </i>
                 <i className="pl" style={{ ['--pc' as string]: '#18aa5a' }}>
-                  周六
+                  {`周${'日一二三四五六'[new Date().getDay()]}`}
                 </i>
               </div>
             </div>

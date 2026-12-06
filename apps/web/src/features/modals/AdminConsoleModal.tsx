@@ -651,7 +651,7 @@ export function AdminConsoleModal({
                         </span>
                       )}
                       <span className="muted mono" style={{ fontSize: 11.5 }}>
-                        {(fw.imageLen / 1024).toFixed(1)} KiB · build {fw.buildVer}
+                        {formatBytes(fw.imageLen)} · build {fw.buildVer}
                       </span>
                       <span className="muted" style={{ fontSize: 12, flex: 1 }}>
                         {fw.summary}
@@ -962,7 +962,7 @@ export function AdminConsoleModal({
                               <div className="muted" style={{ fontSize: 11 }}>
                                 {editDlFile
                                   ? `${formatBytes(editDlFile.size)} · 保存后生效`
-                                  : '可选：点击选择新文件以替换实体（不选则保持原文件）'}
+                                  : '可选：点击选择新文件以替换原文件（不选则保留当前文件）'}
                               </div>
                             </div>
                             <span className="btn xs" style={{ pointerEvents: 'none' }}>
@@ -1353,8 +1353,20 @@ export function AdminConsoleModal({
                       opacity: item.status === 'hidden' ? 0.6 : 1,
                     }}
                   >
-                    <span className="chip">{item.type}</span>
-                    <span className="chip mono">{item.boardScope}</span>
+                    <span className="chip">
+                      {item.type === 'theme'
+                        ? '主题'
+                        : item.type === 'font'
+                          ? '字体'
+                          : item.type === 'gif'
+                            ? '动图'
+                            : '完整包'}
+                    </span>
+                    <span className="chip">
+                      {item.boardScope === 'both'
+                        ? '通用'
+                        : (BoardRegistry.getById(item.boardScope)?.displayName ?? item.boardScope)}
+                    </span>
                     <strong style={{ fontSize: 13 }}>{item.title}</strong>
                     <span className="muted" style={{ fontSize: 12 }}>
                       by {item.user} · ♥ {item.likesCount} · ↓ {item.downloadsCount}
@@ -1432,7 +1444,7 @@ export function AdminConsoleModal({
                 >
                   <span className="mono muted">#{u.id}</span>
                   <strong>{u.username}</strong>
-                  <span className="chip">{u.role}</span>
+                  <span className="chip">{u.role === 'admin' ? '管理员' : '普通用户'}</span>
                   <span className="muted" style={{ fontSize: 12 }}>
                     作品 {u.itemsCount}
                   </span>

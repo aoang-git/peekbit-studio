@@ -595,7 +595,7 @@ export function SlotEditorModal({
       <div className="modal lg">
         <div className="m-head">
           <div>
-            <div className="eyebrow">Media Forge · SGPK v3 (125×91 16色 4bpp RLE)</div>
+            <div className="eyebrow">自定义表情与动图</div>
             <h3>
               图片 / GIF 编辑 · 槽位 #{String(slotIndex + 1).padStart(2, '0')}
               {previewUrls.length > 1 ? ` · GIF (${previewUrls.length} 帧)` : previewUrls.length === 1 ? ' · 静图' : ' · 空槽'}
@@ -603,7 +603,7 @@ export function SlotEditorModal({
           </div>
           {sourceFile && (
             <span className="chip" style={{ marginLeft: 'auto', fontSize: 11 }}>
-              含原始工程素材
+              含原图，可重新裁剪
             </span>
           )}
           {(activeQuantized?.estimatedBytes ?? slot?.encodedBytes) && (
@@ -772,7 +772,7 @@ export function SlotEditorModal({
                 </div>
               ) : (
                 <div className="muted" style={{ textAlign: 'center', fontSize: 13 }}>
-                  拖入本地 PNG / JPG / GIF 开始制作 125×91 像素素材
+                  请从右侧导入 PNG / JPG / WebP / GIF 图片或动图
                 </div>
               )}
               {sourceMedia && (
@@ -787,7 +787,7 @@ export function SlotEditorModal({
                 className="mono muted"
                 style={{ position: 'absolute', bottom: 8, right: 12, fontSize: 10.5 }}
               >
-                {cropAspect === 'square' ? '1:1 (91×91 居中)' : '125 × 91 px'} · 16 色 RGB565
+                {cropAspect === 'square' ? '1:1 (91×91 居中)' : '125 × 91 px'} · 16 色
               </span>
             </div>
 
@@ -867,7 +867,7 @@ export function SlotEditorModal({
                 <div>
                   <div style={{ fontWeight: 700, fontSize: 12.5 }}>导入本地图片 / GIF</div>
                   <div className="muted" style={{ fontSize: 11 }}>
-                    支持 PNG / JPG / WebP / GIF，自动量化为 16 色
+                    支持 PNG / JPG / WebP / GIF，自动适配设备 16 色显示
                   </div>
                 </div>
               </div>
@@ -966,19 +966,19 @@ export function SlotEditorModal({
               </div>
 
               <div className="cfg-row">
-                <span className="lb">抖动</span>
+                <span className="lb">色彩过渡</span>
                 <div className="seg full">
                   <button
                     className={dither === 'none' ? 'active' : ''}
                     onClick={() => setDither('none')}
                   >
-                    无抖动（高压缩）
+                    关闭（更省空间）
                   </button>
                   <button
                     className={dither === 'floyd' ? 'active' : ''}
                     onClick={() => setDither('floyd')}
                   >
-                    Floyd-S
+                    平滑抖动
                   </button>
                 </div>
               </div>
@@ -1000,7 +1000,7 @@ export function SlotEditorModal({
               {sourceMedia?.isGif && (
                 <>
                   <div className="cfg-row">
-                    <label title="通过均匀抽帧直接减少写入 Flash 的体积">最大帧数</label>
+                    <label title="减少保留帧数可显著降低设备存储占用">最大帧数</label>
                     <input
                       type="range"
                       min={1}
@@ -1017,7 +1017,7 @@ export function SlotEditorModal({
                   </div>
                   {effectiveMaxFrames > 1 && (
                     <div className="cfg-row">
-                      <label title="控制动画播放速度，不影响 Flash 占用体积">播放帧率</label>
+                      <label title="控制动画播放速度，不会增加存储占用">播放帧率</label>
                       <input
                         type="range"
                         min={1}
@@ -1033,7 +1033,7 @@ export function SlotEditorModal({
 
               {!sourceMedia && previewUrls.length > 1 && (
                 <div className="muted" style={{ fontSize: 11, lineHeight: 1.45 }}>
-                  当前为精简设备/社区资产（{previewUrls.length} 帧 · {activeFps} fps）。重新导入原图或原 GIF 后可裁剪选区与调节最大帧数。
+                  当前为已转换的成品素材（{previewUrls.length} 帧 · {activeFps} fps），重新导入原图或 GIF 后可调整裁剪与帧数。
                 </div>
               )}
             </div>
@@ -1042,15 +1042,15 @@ export function SlotEditorModal({
               <button
                 className="btn sm"
                 onClick={() => onPlayOnDevice(slotIndex)}
-                title="发送 0x43 FACE_PLAY 在实机上试播该已写入槽位"
+                title="在已连接的设备上预览此槽位效果"
               >
                 <Zap style={{ width: 13, height: 13 }} />
-                在实机上试播此槽位
+                在设备上试播此槽位
               </button>
             )}
 
             <p className="muted" style={{ fontSize: 11.5, lineHeight: 1.55 }}>
-              提示：点击「存入本机槽位」后，再点底栏「一键写入」即可自动增量同步已修改的媒体槽、字体与配置到设备。
+              提示：点击「保存到工作台」后，再点击底栏「一键写入」即可将修改同步到设备。
             </p>
           </div>
         </div>
@@ -1076,7 +1076,7 @@ export function SlotEditorModal({
             onClick={handleSave}
           >
             <Check className="ic" />
-            存入本机槽位
+            保存到工作台
           </button>
         </div>
       </div>
@@ -1351,13 +1351,12 @@ export function FontTunerModal({
       <div className="modal lg">
         <div className="m-head">
           <div>
-            <div className="eyebrow">Font Forge · SFNT v2 (52×82 1bpp)</div>
+            <div className="eyebrow">自定义数字字体</div>
             <h3>自定义字体槽 #{slotIndex - 1}</h3>
           </div>
           {rasterized && (
             <span className="chip mono" style={{ marginLeft: 'auto' }}>
-              {SFNT_TOTAL_BYTES} B · CRC 0x
-              {rasterized.crc32c.toString(16).toUpperCase().padStart(8, '0')}
+              {(SFNT_TOTAL_BYTES / 1024).toFixed(1)} KB
             </span>
           )}
           <button
@@ -1395,10 +1394,10 @@ export function FontTunerModal({
                 }}
               >
                 <span className="mono muted">
-                  1:1 点阵预览（10 字形 × 52×82 1bpp MSB-first）
+                  点阵效果预览（0–9）
                 </span>
                 <span className="mono" style={{ color: 'var(--accent)' }}>
-                  {!dirty && existingSlot?.sfntBytes ? '当前为设备/缓存点阵' : customName}
+                  {!dirty && existingSlot?.sfntBytes ? '已保存的点阵字体' : customName}
                 </span>
               </div>
               <div
@@ -1483,7 +1482,7 @@ export function FontTunerModal({
                 <div>
                   <div style={{ fontWeight: 700, fontSize: 12.5 }}>导入本地 TTF / OTF 字体</div>
                   <div className="muted" style={{ fontSize: 11 }}>
-                    拖拽或点击选择，浏览器离线生成 5,740 B 点阵
+                    拖拽或点击选择字体文件，自动转换为设备点阵
                   </div>
                 </div>
               </div>
@@ -1533,14 +1532,14 @@ export function FontTunerModal({
 
             {/* 真实光栅化微调参数 */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <span style={{ fontSize: 12, fontWeight: 700 }}>光栅化微调参数</span>
+              <span style={{ fontSize: 12, fontWeight: 700 }}>字形微调</span>
               {hasOriginalFont && (
                 <button
                   type="button"
                   className="btn xs ghost"
                   disabled={isDefaultParams}
                   onClick={handleResetParams}
-                  title="恢复默认光栅化参数"
+                  title="恢复默认设置"
                 >
                   <RotateCcw style={{ width: 11, height: 11 }} />
                   恢复默认参数
@@ -1549,7 +1548,7 @@ export function FontTunerModal({
             </div>
             {!hasOriginalFont && (
               <div className="muted" style={{ fontSize: 11, marginTop: -6 }}>
-                当前为设备回读点阵，无原始字体文件，不支持参数微调；导入本地字体或选用内置预设后可调整
+                当前字体来自设备读取，不含原始字体文件，暂不支持微调；导入本地字体或选择预设后即可调整。
               </div>
             )}
             <div
@@ -1622,7 +1621,7 @@ export function FontTunerModal({
                 <span className="val">{offsetY}px</span>
               </div>
               <div className="cfg-row">
-                <label>二值阈值</label>
+                <label>笔画粗细</label>
                 <input
                   type="range"
                   min={30}
@@ -1658,12 +1657,12 @@ export function FontTunerModal({
             }}
           >
             <Check className="ic" />
-            存入本机配置区
+            保存到工作台
           </button>
           <button
             className="btn primary"
             disabled={!isConnected || !rasterized}
-            title={isConnected ? '写入 5,740 B SFNT v2 到实机 Flash' : '请先连接设备串口'}
+            title={isConnected ? '将当前字体直接写入设备' : '请先连接设备'}
             onClick={() => void handleWriteDeviceClick()}
           >
             <Zap className="ic" />
@@ -1711,8 +1710,8 @@ export function ShareModal({
   onRequestLogin: () => void;
   onPublishCloud: (payload: PublishCommunityPayload) => Promise<void>;
 }) {
-  const [title, setTitle] = useState('橙色工位 · 我的配色');
-  const [desc, setDesc] = useState('支持单独套用或自由混搭到任意槽位。');
+  const [title, setTitle] = useState('');
+  const [desc, setDesc] = useState('');
   const [publishType, setPublishType] = useState<CommunityItemType>('theme');
   const [boardScope, setBoardScope] = useState<CommunityHardwareTag>(
     board.boardId === 'mini-169' ? 'mini-169' : 'bar-279',
@@ -1766,7 +1765,7 @@ export function ShareModal({
       <div className="modal md">
         <div className="m-head">
           <div>
-            <div className="eyebrow">Share & Backup · 解耦独立发布 / .pbtheme v1</div>
+            <div className="eyebrow">分享与备份</div>
             <h3>发布到社区或导出本地配置</h3>
           </div>
           <button className="btn icon" style={{ marginLeft: 'auto' }} onClick={onClose}>
@@ -1781,7 +1780,7 @@ export function ShareModal({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)' }}>
-                发布类型（配置、字库、GIF 彼此解耦，可单独发布）
+                发布内容（可单独分享或整套打包）
               </label>
               <div className="seg full">
                 {(
@@ -1830,7 +1829,7 @@ export function ShareModal({
 
             {publishType === 'gif' && (
               <div className="muted" style={{ fontSize: 12 }}>
-                将打包当前工作台中的 {sgpkCount} 个已量化 SGPK v3 媒体槽位上传。
+                将打包上传当前已制作的 {sgpkCount} 个图片 / GIF 槽位。
               </div>
             )}
 
@@ -1840,6 +1839,7 @@ export function ShareModal({
               </label>
               <input
                 type="text"
+                placeholder="例如：我的桌面配色"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
               />
@@ -1851,6 +1851,7 @@ export function ShareModal({
               </label>
               <textarea
                 rows={2}
+                placeholder="介绍一下你的配色、字体或动图灵感…"
                 value={desc}
                 onChange={(e) => setDesc(e.target.value)}
               />
@@ -1864,11 +1865,11 @@ export function ShareModal({
                   onChange={(e) => setBoardScope(e.target.value as CommunityHardwareTag)}
                 >
                   <option value={board.boardId}>{uiMeta.shortName}</option>
-                  <option value="both">双硬件通用</option>
+                  <option value="both">全部机型通用</option>
                 </select>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <label style={{ fontSize: 11.5, color: 'var(--text-2)' }}>适配固件形态</label>
+                <label style={{ fontSize: 11.5, color: 'var(--text-2)' }}>适用固件</label>
                 <select value={appScope} onChange={(e) => setAppScope(e.target.value)}>
                   <option value="all">全部固件通用</option>
                   {firmwareAppId && <option value={firmwareAppId}>{firmwareAppId}</option>}
@@ -1899,9 +1900,9 @@ export function ShareModal({
                 }}
               >
                 <ShieldCheck style={{ width: 15, height: 15 }} />
-                上传即公开展示 · 无需截图
+                发布后自动生成预览
               </div>
-              卡片由前端根据参数实时绘制预览；社区兼容资源可整包拉取或单项增量写入。
+              系统会根据当前配置自动呈现预览效果，其他用户可一键套用整套方案，或按需单独使用其中的字体与动图。
             </div>
 
             <div
@@ -1923,7 +1924,7 @@ export function ShareModal({
 
         <div className="m-foot">
           <span className="muted" style={{ fontSize: 12 }}>
-            {currentUser ? `当前署名：${currentUser.username}` : '发布前需登录用户名'}
+            {currentUser ? `当前署名：${currentUser.username}` : '发布前请先登录账号'}
           </span>
           <span className="spacer" />
           <button

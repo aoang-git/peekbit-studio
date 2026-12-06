@@ -115,7 +115,7 @@ export function useDeviceSession() {
   const [state, setState] = useState<DeviceSessionState>({
     status: 'disconnected',
     channel: 'none',
-    statusText: '未连接串口',
+    statusText: '未连接设备',
     handshake: null,
     fontCharset: null,
     flashProgress: null,
@@ -184,7 +184,7 @@ export function useDeviceSession() {
       ...prev,
       status: 'disconnected',
       channel: 'none',
-      statusText: '未连接串口',
+      statusText: '未连接设备',
       handshake: null,
       fontCharset: null,
       waitingBootPort: false,
@@ -211,11 +211,11 @@ export function useDeviceSession() {
           fontCharset = await client.readFontCharset(handshake.caps.features);
         }
         statusText = handshake.isBootloader
-          ? `已连接 Bootloader 恢复态 · ${handshake.firmwareVersionText}`
+          ? `已连接（固件恢复模式）· ${handshake.firmwareVersionText}`
           : `已连接 · ${meta.label} · ${handshake.firmwareVersionText}`;
       } catch {
         // 串口已打开但设备未响应 UFW1 握手时，保持连接并提示
-        statusText = `已打开串口 · ${meta.label}（等待设备响应）`;
+        statusText = `已连接端口 · ${meta.label}（等待设备响应）`;
       }
 
       transportRef.current = transport;
@@ -267,7 +267,7 @@ export function useDeviceSession() {
       setState((prev) => ({
         ...prev,
         status: 'connecting',
-        statusText: '正在探测设备通道…',
+        statusText: '正在连接设备…',
         errorText: null,
       }));
 
@@ -294,8 +294,8 @@ export function useDeviceSession() {
             status: 'disconnected',
             channel: 'none',
             statusText:
-              '当前浏览器不支持 Web Serial / WebUSB（请使用桌面 Chrome / Edge 或 Android Chrome）',
-            errorText: '浏览器不支持 Web Serial / WebUSB',
+              '当前浏览器不支持 USB 设备直连，请使用桌面版 Chrome / Edge 或 Android Chrome',
+            errorText: '当前浏览器不支持 USB 设备直连',
           }));
           return null;
         }
@@ -311,7 +311,7 @@ export function useDeviceSession() {
         return await finalizeConnectedTransport(transport, meta);
       } catch (err) {
         stopDaemonYieldLease(true, false);
-        const msg = err instanceof Error ? err.message : '连接串口失败';
+        const msg = err instanceof Error ? err.message : '连接设备失败';
         setState((prev) => ({
           ...prev,
           status: 'disconnected',
@@ -334,7 +334,7 @@ export function useDeviceSession() {
       setState((prev) => ({ ...prev, waitingBootPort: false }));
       bootPortResolverRef.current?.();
     } catch (err) {
-      const error = err instanceof Error ? err : new Error('选择 Bootloader 串口失败');
+      const error = err instanceof Error ? err : new Error('未能连接到设备升级模式，请重新选择设备');
       bootPortRejecterRef.current?.(error);
     } finally {
       bootPortResolverRef.current = null;
@@ -351,13 +351,13 @@ export function useDeviceSession() {
       waitingBootPort: false,
       flashProgress: null,
     }));
-    rejecter?.(new Error('已取消固件烧录'));
+    rejecter?.(new Error('已取消固件更新'));
   }, []);
 
   const flashLocalUfs2 = useCallback(
     async (file: File, expectedBoard?: BoardManifest): Promise<string[]> => {
       if (!clientRef.current || !transportRef.current?.isConnected) {
-        throw new Error('请先连接设备串口后再刷入 .ufs2 固件');
+        throw new Error('请先连接设备后再更新固件');
       }
       const vid = parseHexId(expectedBoard?.usb.vidHex, 0x36b7);
       const bootPid = parseHexId(expectedBoard?.usb.pidBootHex, 0xff11);
@@ -415,7 +415,7 @@ export function useDeviceSession() {
         }, 4000);
         return result.warnings;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : '固件烧录失败';
+        const msg = err instanceof Error ? err.message : '固件更新失败';
         setState((prev) => ({
           ...prev,
           flashProgress: null,
@@ -458,7 +458,7 @@ export function useDeviceSession() {
 
   const syncAppearance = useCallback(async (payload: SyncAppearancePayload) => {
     if (!clientRef.current || !transportRef.current?.isConnected) {
-      throw new Error('当前未连接设备，请先在左侧选择设备并连接串口');
+      throw new Error('当前未连接设备，请先连接设备后再同步');
     }
     await clientRef.current.syncAppearance(payload, capsFeaturesRef.current);
   }, []);
@@ -491,7 +491,7 @@ export function useDeviceSession() {
 
   const playBuzzer = useCallback(async (repeat: number, steps: BuzzerStepInput[]) => {
     if (!clientRef.current || !transportRef.current?.isConnected) {
-      throw new Error('当前未连接设备，无法在实机蜂鸣器试播');
+      throw new Error('当前未连接设备，无法在设备上试播提示音');
     }
     await clientRef.current.playBuzzer(repeat, steps);
   }, []);
@@ -551,7 +551,7 @@ export function useDeviceSession() {
       onProgress?: (pct: number, msg: string) => void,
     ) => {
       if (!clientRef.current || !transportRef.current?.isConnected) {
-        throw new Error('当前未连接设备，请先连接串口后再写入字库');
+        throw new Error('当前未连接设备，请先连接设备后再写入字体');
       }
       transferBusyRef.current = true;
       try {
@@ -597,7 +597,7 @@ export function useDeviceSession() {
   const writeMediaPack = useCallback(
     async (body: Uint8Array, onProgress?: (pct: number, msg: string) => void) => {
       if (!clientRef.current || !transportRef.current?.isConnected) {
-        throw new Error('当前未连接设备，请先连接串口后再写入媒体包');
+        throw new Error('当前未连接设备，请先连接设备后再写入图片 / 动图');
       }
       transferBusyRef.current = true;
       try {

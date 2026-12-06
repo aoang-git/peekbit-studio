@@ -433,7 +433,7 @@ export function App() {
       }
     }
 
-    showToast('已从设备回读全部配置、自定义字库与媒体槽');
+    showToast('已同步设备当前配置、字体与媒体素材');
   };
 
   const handleSelectBoard = async (board: BoardManifest) => {
@@ -464,17 +464,17 @@ export function App() {
       const warnings = await device.flashLocalUfs2(file, selectedBoard ?? undefined);
       showToast(
         warnings.length > 0
-          ? `固件烧录完成（提示：${warnings[0]}）`
-          : '固件烧录完成，设备正在重启！',
+          ? `固件更新完成（提示：${warnings[0]}）`
+          : '固件更新完成，设备正在重启！',
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '固件烧录失败');
+      showToast(err instanceof Error ? err.message : '固件更新失败');
     }
   };
 
   const handleFlashOnlineFirmware = async (fw: FirmwareCatalogItem) => {
     if (!fw.directDownloadPath && !fw.downloadUrl) {
-      showToast(`在线固件 ${fw.name} (${fw.version}) 尚未上传 .ufs2 包，管理员可在管理后台上传`);
+      showToast(`固件 ${fw.name} (${fw.version}) 暂未开放下载，请稍后再试`);
       return;
     }
     try {
@@ -638,8 +638,8 @@ export function App() {
       (pkg.editableProject?.fonts?.length ?? 0) + (pkg.editableProject?.media?.length ?? 0);
     showToast(
       rawCount > 0
-        ? `已导出本地工程包：${pkg.title}.pbtheme（含 ${rawCount} 项可二次编辑原始素材）`
-        : `已导出本地配置包：${pkg.title}.pbtheme`,
+        ? `已保存主题文件：${pkg.title}.pbtheme（含 ${rawCount} 项可编辑素材）`
+        : `已保存主题文件：${pkg.title}.pbtheme`,
     );
   };
 
@@ -653,8 +653,8 @@ export function App() {
       if (loaded.mediaSlots) setMediaSlots(loaded.mediaSlots);
       showToast(
         loaded.editableSourceCount > 0
-          ? `已载入本地工程「${loaded.pkg.title}」（含 ${loaded.editableSourceCount} 项原始素材，可继续无损微调）`
-          : `已载入本地配置「${loaded.pkg.title}」到本机配置区，可微调后一键写入`,
+          ? `已导入「${loaded.pkg.title}」（含 ${loaded.editableSourceCount} 项可编辑素材），调整后可一键写入设备`
+          : `已导入「${loaded.pkg.title}」，调整后可一键写入设备`,
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : '导入 .pbtheme 失败');
@@ -668,7 +668,7 @@ export function App() {
     }
     if (!currentUser) {
       setAuthOpen(true);
-      showToast('请先登录用户名后再点赞');
+      showToast('请先登录后再点赞');
       return;
     }
     try {
@@ -700,8 +700,8 @@ export function App() {
     if (payload.type === 'font') {
       const slot = fontSlots[payload.fontSlotIdx];
       if (!slot?.sfntBytes || slot.sfntBytes.length !== SFNT_TOTAL_BYTES) {
-        showToast('所选自定义字库槽尚未制作或导入 5,740 B 字库');
-        throw new Error('缺少自定义字库');
+        showToast('所选自定义字体槽位为空，请先制作或导入字体');
+        throw new Error('缺少自定义字体');
       }
       await httpCloudProvider.publishCommunityBinary({
         type: 'font',
@@ -726,8 +726,8 @@ export function App() {
         }
       });
       if (sgpkInputs.length === 0) {
-        showToast('当前工作台没有可上传的 SGPK v3 媒体槽位');
-        throw new Error('缺少媒体槽位');
+        showToast('当前没有可上传的图片或 GIF 素材');
+        throw new Error('缺少媒体素材');
       }
       const encoded = encodeSgpkV3(sgpkInputs);
       await httpCloudProvider.publishCommunityBinary({
@@ -781,7 +781,7 @@ export function App() {
     }
 
     await refreshCommunity();
-    showToast(`「${payload.title}」已发布到社区，上传即公开展示！`);
+    showToast(`「${payload.title}」已发布到社区`);
   };
 
   const recordCommunityDownload = (item: CommunityPlaceholderItem) => {
@@ -938,7 +938,7 @@ export function App() {
       setActiveFontSlot(targetIdx);
       setConfig((prev) => ({ ...prev, skin: targetIdx }));
       showToast(
-        `已将字体「${font.name || item.title}」追加到自定义槽 ${targetIdx - 1}，点「一键写入」可增量同步`,
+        `已将字体「${font.name || item.title}」添加到自定义槽 ${targetIdx - 1}，点击「一键写入」即可同步到设备`,
       );
       return;
     }
@@ -953,7 +953,7 @@ export function App() {
     setActiveFontSlot(targetIdx);
     setConfig((prev) => ({ ...prev, skin: targetIdx, fontA: ff }));
     showToast(
-      `已将字体「${fontName}」追加到自定义槽 ${targetIdx - 1}，点「一键写入」可增量同步`,
+      `已将字体「${fontName}」添加到自定义槽 ${targetIdx - 1}，点击「一键写入」即可同步到设备`,
     );
   };
 
@@ -984,7 +984,7 @@ export function App() {
     if (!tryAppendMediaItems([slotItem])) return;
     recordCommunityDownload(item);
     showToast(
-      `已追加 1 个${media.isGif ? ' GIF ' : '图片'}到媒体槽 #${String(mediaSlots.length + 1).padStart(2, '0')}，点「一键写入」可增量同步`,
+      `已添加 1 个${media.isGif ? ' GIF ' : '图片'}到媒体槽 #${String(mediaSlots.length + 1).padStart(2, '0')}，点击「一键写入」即可同步到设备`,
     );
   };
 
@@ -1009,7 +1009,7 @@ export function App() {
         try {
           const bytes = await httpCloudProvider.fetchCommunityPayloadBytes(item);
           if (bytes.length !== SFNT_TOTAL_BYTES) {
-            throw new Error(`字库字节长度异常：${bytes.length} B`);
+            throw new Error('字体文件损坏或格式不兼容');
           }
           const crc = computeSfntCrc32c(bytes);
           const rendered = renderSfntToDataUrls(bytes);
@@ -1062,7 +1062,7 @@ export function App() {
         if (!tryAppendMediaItems(additions)) return;
         recordCommunityDownload(item);
         showToast(
-          `已将「${item.title}」中的 ${additions.length} 个媒体槽追加到工作台，点「一键写入」可增量同步`,
+          `已将「${item.title}」中的 ${additions.length} 个素材添加到工作台，点击「一键写入」即可同步到设备`,
         );
         return;
       }
@@ -1084,7 +1084,7 @@ export function App() {
           if (!tryAppendMediaItems(additions)) return;
           recordCommunityDownload(item);
           showToast(
-            `已将「${item.title}」中的 ${additions.length} 个媒体槽追加到工作台，点「一键写入」可增量同步`,
+            `已将「${item.title}」中的 ${additions.length} 个素材添加到工作台，点击「一键写入」即可同步到设备`,
           );
         } catch (err) {
           showToast(err instanceof Error ? err.message : '拉取云端媒体失败');
@@ -1208,7 +1208,7 @@ export function App() {
       }
 
       showToast(
-        `已拉取「${item.title}」的外观配置${incomingFonts.length > 0 || incomingMedia.length > 0 ? '及配套素材' : ''}到配置面板（保留你的系统设置与标签），点「一键写入」生效`,
+        `已应用「${item.title}」的外观${incomingFonts.length > 0 || incomingMedia.length > 0 ? '与素材' : ''}（保留当前系统设置与标签），点击「一键写入」同步到设备`,
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : '拉取云端资源失败');
@@ -1261,7 +1261,7 @@ export function App() {
         customTitle: supportsCustomTlv ? style.statusTitle : undefined,
         customChips: supportsCustomTlv ? style.customChips : undefined,
       });
-      showToast('已通过 0x60 TLV 向实机推送 15 秒 Agent 测试画面');
+      showToast('已向设备推送 Agent 预览画面（持续 15 秒）');
     } catch (err) {
       showToast(err instanceof Error ? err.message : '推送 Agent 预览失败');
     }
@@ -1270,7 +1270,7 @@ export function App() {
   const handleClearAgentOnDevice = async () => {
     try {
       await device.clearAgentStatus();
-      showToast('已退出实机 Agent 预览，恢复时钟界面');
+      showToast('已退出设备 Agent 预览，恢复时钟界面');
     } catch (err) {
       showToast(err instanceof Error ? err.message : '操作失败');
     }
@@ -1307,20 +1307,20 @@ export function App() {
       await device.playFaceWireId(wireId, 10000);
       showToast(
         label
-          ? `已在实机预览「${label}」（持续 10 秒）`
-          : '已在实机预览所选表情（持续 10 秒）',
+          ? `已在设备预览「${label}」（持续 10 秒）`
+          : '已在设备预览所选表情（持续 10 秒）',
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '实机预览失败');
+      showToast(err instanceof Error ? err.message : '设备预览失败');
     }
   };
 
   const handlePlayMediaSlot = async (slotIndex: number) => {
     try {
       await device.playMediaSlot(slotIndex);
-      showToast(`已在实机播放槽位 #${String(slotIndex + 1).padStart(2, '0')}（持续 10 秒）`);
+      showToast(`已在设备播放槽位 #${String(slotIndex + 1).padStart(2, '0')}（持续 10 秒）`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '实机播放失败');
+      showToast(err instanceof Error ? err.message : '设备播放失败');
     }
   };
 
@@ -1427,7 +1427,7 @@ export function App() {
           </button>
           {showDownloadsGuide && (
             <div className="guide-bubble bottom" role="status">
-              <span>可下载上位机、外壳模型等文件</span>
+              <span>可下载桌面客户端、外壳模型等文件</span>
               <button
                 type="button"
                 className="guide-close"
@@ -1594,7 +1594,7 @@ export function App() {
           onRequestLogin={() => {
             setShareOpen(false);
             setAuthOpen(true);
-            showToast('请先登录用户名后再发布到社区');
+            showToast('请先登录后再发布到社区');
           }}
           onPublishCloud={handlePublishCommunity}
         />
@@ -1692,7 +1692,7 @@ export function App() {
             );
             setActiveFontSlot(idx);
             setConfig((prev) => ({ ...prev, skin: idx, fontA: item.ff }));
-            showToast(`自定义字库槽 ${hwSlot + 1} 已写入实机并校验通过！`);
+            showToast(`自定义字体 ${hwSlot + 1} 已写入设备`);
           }}
           onClearSlot={async (idx) => {
             const hwSlot = (idx === 3 ? 1 : 0) as 0 | 1;

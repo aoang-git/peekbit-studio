@@ -406,7 +406,7 @@ export function ResourceConsole({
                   {slot.kind === 'sgpk' && (
                     <button
                       type="button"
-                      title={isConnected ? '在实机上播放此槽位（持续 10 秒）' : '请先连接实机'}
+                      title={isConnected ? '在设备上预览此素材（10 秒）' : '请先连接设备'}
                       onClick={(e) => {
                         e.stopPropagation();
                         onPlayMediaSlot(i);
@@ -500,8 +500,8 @@ export function ResourceConsole({
                 disabled={syncing}
                 title={
                   isConnected
-                    ? '智能增量写入：自动同步已修改的配置、字体与图片/GIF 媒体包'
-                    : '未连接串口，点击将提示连接'
+                    ? '将当前配置、字体与图片/GIF 同步到设备'
+                    : '请先连接设备'
                 }
               >
                 <Zap style={{ width: 14, height: 14 }} />
@@ -560,7 +560,7 @@ export function ResourceConsole({
             />
           ) : (
             <div style={{ padding: 20, textAlign: 'center' }} className="muted">
-              当前硬件暂未绑定专属固件配置面板
+              当前设备暂不支持更多高级配置
             </div>
           )}
 
@@ -575,7 +575,7 @@ export function ResourceConsole({
               }}
             >
               <ChevronDown style={{ width: 14, height: 14 }} />
-              <span>点击展开全屏调试面板（蜂鸣器调音台 / Agent 视觉 0x60 TLV，不写 Flash）</span>
+              <span>展开实时工具（蜂鸣器试音 / Agent 画面预览，仅临时生效）</span>
             </div>
           )}
 
@@ -584,10 +584,10 @@ export function ResourceConsole({
               <div className="con-lab-head">
                 <h4>
                   <FlaskConical style={{ width: 14, height: 14, color: 'var(--accent)' }} />
-                  实时调试与测试面板
+                  实时预览与试音
                 </h4>
                 <span className="muted" style={{ fontSize: 11.5 }}>
-                  此区域仅用于联机测试验证，不会持久化写入设备 Flash
+                  此区域操作仅用于实时预览，不会保存到设备中
                 </span>
                 <button
                   type="button"

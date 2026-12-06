@@ -61,7 +61,7 @@ export function BuzzerLabCard({
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) {
-      setStatusMsg('当前浏览器不支持 Web Audio 试听');
+      setStatusMsg('当前浏览器不支持本地试听');
       return;
     }
     const ctx = new AudioCtx();
@@ -97,16 +97,16 @@ export function BuzzerLabCard({
 
   const handlePlayDevice = async () => {
     if (overLimit) {
-      setStatusMsg('累计时长超过固件 15,000 ms 上限，请缩短时长或减少循环次数');
+      setStatusMsg('总时长不能超过 15 秒，请缩短单步时长或减少循环次数');
       return;
     }
     setBusy(true);
     setStatusMsg(null);
     try {
       await onPlayOnDevice(repeat, steps);
-      setStatusMsg(`已下发实机蜂鸣器播放（${steps.length} 步 × ${repeat} 次）`);
+      setStatusMsg(`已在设备上播放（${steps.length} 步 × ${repeat} 次）`);
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : '实机试播失败');
+      setStatusMsg(err instanceof Error ? err.message : '设备试播失败');
     } finally {
       setBusy(false);
     }
@@ -129,7 +129,7 @@ export function BuzzerLabCard({
       <h5>
         <Volume2 className="ic" />
         蜂鸣器调音台
-        <span className="muted">0x57 BUZZER_PLAY · 仅试听</span>
+        <span className="muted">仅试听 · 不保存</span>
       </h5>
 
       {/* 快捷预设 */}
@@ -209,7 +209,7 @@ export function BuzzerLabCard({
           <span>#</span>
           <span>起始 Hz (0静音)</span>
           <span>结束 Hz (扫频)</span>
-          <span>占空比 (‰)</span>
+          <span title="控制蜂鸣器音量与音色（0–500）">响度 (‰)</span>
           <span>时长 (ms)</span>
           <span />
         </div>
@@ -313,10 +313,10 @@ export function BuzzerLabCard({
           className="btn xs primary"
           disabled={!isConnected || busy || overLimit || steps.length === 0}
           onClick={() => void handlePlayDevice()}
-          title={isConnected ? '通过 0x57 下发到实机无源蜂鸣器播放' : '请先连接实机串口'}
+          title={isConnected ? '在设备上试播当前提示音' : '请先连接设备'}
         >
           <Play style={{ width: 11, height: 11 }} />
-          {busy ? '下发中…' : '实机试播 (0x57)'}
+          {busy ? '发送中…' : '设备试播'}
         </button>
       </div>
     </div>

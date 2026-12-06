@@ -29,6 +29,7 @@ import {
   type DeviceFontCharsetInfo,
   type FaceCatalogItem,
 } from '@peekbit/protocol';
+import { BuiltinFaceCanvas } from '@/components/BuiltinFaceCanvas';
 import { validateCustomTextByCharset } from '@/lib/fontCharset';
 import {
   BADGE_POS_LABELS,
@@ -141,6 +142,7 @@ export function AgentTickConfigPanel({
   const [selectedElement, setSelectedElement] = useState<number>(-1); // -1 = 全部元素统一设置
   const [confirmReset, setConfirmReset] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerTab, setPickerTab] = useState<'all' | 'face' | 'icon' | 'media'>('all');
   const [plDragFrom, setPlDragFrom] = useState<number | null>(null);
   const [plDragOver, setPlDragOver] = useState<number | null>(null);
   const [customTimeText, setCustomTimeText] = useState<string>(() =>
@@ -285,7 +287,6 @@ export function AgentTickConfigPanel({
         <h5>
           <Palette className="ic" />
           时钟配色与动画
-          <span className="muted">0x30 · 0x3C · 0x51</span>
         </h5>
 
         {/* 可点击时钟位选择器：固定高对比配色，不随颜色设定变色 */}
@@ -450,7 +451,7 @@ export function AgentTickConfigPanel({
             className="btn xs ghost"
             style={{ flex: 1, justifyContent: 'center', height: 26 }}
             disabled={!isConnected || syncingTime}
-            title={isConnected ? '将当前电脑时间同步到设备 RTC（0x30）' : '请先连接设备'}
+            title={isConnected ? '将当前电脑时间同步到设备' : '请先连接设备'}
             onClick={() => void handleSyncSystemTime()}
           >
             <RefreshCw style={{ width: 12, height: 12 }} />
@@ -473,7 +474,7 @@ export function AgentTickConfigPanel({
             className="btn xs ghost"
             style={{ height: 26, flexShrink: 0, padding: '0 8px' }}
             disabled={!isConnected || syncingTime || !parseLocalDateTimeInput(customTimeText)}
-            title={isConnected ? '将自定义日期时间写入设备 RTC（0x30）' : '请先连接设备'}
+            title={isConnected ? '将指定日期时间写入设备' : '请先连接设备'}
             onClick={() => void handleWriteCustomTime()}
           >
             <Clock style={{ width: 12, height: 12 }} />
@@ -593,8 +594,8 @@ export function AgentTickConfigPanel({
                 }}
               >
                 <span>离线自定义标签</span>
-                <span className="mono">
-                  {fontCharset && !fontCharset.supported ? '0x5D · ASCII' : '0x5D · UTF-8'}
+                <span>
+                  {fontCharset && !fontCharset.supported ? '仅支持英文与数字' : '支持中英文'}
                 </span>
               </div>
               {config.persistTags.map((pt, slotIdx) => {
@@ -717,7 +718,6 @@ export function AgentTickConfigPanel({
         <h5>
           <Smile className="ic" />
           表情与触发
-          <span className="muted">0x38 · 0x3A · 0x59</span>
         </h5>
 
         <div className="face-cfg-grid">
@@ -860,7 +860,7 @@ export function AgentTickConfigPanel({
                     padding: '0 6px',
                     fontSize: 10,
                   }}
-                  title="恢复出厂默认 AUTO"
+                  title="恢复默认自动轮播"
                   onClick={resetPlanToAuto}
                 >
                   恢复默认
@@ -919,12 +919,12 @@ export function AgentTickConfigPanel({
                     }}
                     title={
                       isAuto
-                        ? 'AUTO（出厂默认节奏，可拖拽排序）'
+                        ? '自动轮播（默认效果，可拖拽排序）'
                         : isRandom
                           ? '随机内置表情（可拖拽排序）'
                           : customSlotIdx !== null
                             ? `自定义槽 #${String(customSlotIdx + 1).padStart(2, '0')}（可拖拽排序）`
-                            : `内置表情：${builtinItem ? formatBuiltinFaceLabel(builtinItem.key) : `0x${u.toString(16)}`}（可拖拽排序）`
+                            : `内置表情：${builtinItem ? formatBuiltinFaceLabel(builtinItem.key) : '未知表情'}（可拖拽排序）`
                     }
                   >
                     <span className="pl-idx">{String(idx + 1).padStart(2, '0')}</span>
@@ -947,8 +947,8 @@ export function AgentTickConfigPanel({
                         <Sparkles
                           style={{ width: 13, height: 13, color: 'var(--accent)' }}
                         />
-                        <span className="pl-lbl">AUTO</span>
-                        <span className="pl-sub">{isDefaultAuto ? '出厂' : '默认'}</span>
+                        <span className="pl-lbl">自动</span>
+                        <span className="pl-sub">默认</span>
                       </>
                     ) : isRandom ? (
                       <>
@@ -1002,20 +1002,37 @@ export function AgentTickConfigPanel({
                       )
                     ) : (
                       <>
-                        {builtinItem?.kind === 'builtin-icon' || ((u >>> 24) & 0xff) === 0x02 ? (
-                          <Shapes style={{ width: 13, height: 13, color: '#22b8cf' }} />
-                        ) : (
-                          <Smile style={{ width: 13, height: 13, color: '#ffb020' }} />
-                        )}
-                        <span className="pl-lbl">
+                        <BuiltinFaceCanvas
+                          kind={
+                            builtinItem?.kind === 'builtin-icon' || ((u >>> 24) & 0xff) === 0x02
+                              ? 'builtin-icon'
+                              : 'builtin-face'
+                          }
+                          faceKey={builtinItem?.key ?? 'idle'}
+                          width={58}
+                          height={42}
+                        />
+                        <span
+                          style={{
+                            position: 'absolute',
+                            left: 2,
+                            right: 2,
+                            bottom: 2,
+                            fontSize: 9,
+                            fontWeight: 600,
+                            textAlign: 'center',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            padding: '1px 3px',
+                            borderRadius: 3,
+                            background: 'rgba(0, 0, 0, 0.72)',
+                            color: '#fff',
+                          }}
+                        >
                           {builtinItem
                             ? formatBuiltinFaceLabel(builtinItem.key)
-                            : `0x${(u & 0xffff).toString(16)}`}
-                        </span>
-                        <span className="pl-sub">
-                          {builtinItem?.kind === 'builtin-icon' || ((u >>> 24) & 0xff) === 0x02
-                            ? '图标'
-                            : '表情'}
+                            : '未知'}
                         </span>
                       </>
                     )}
@@ -1041,8 +1058,8 @@ export function AgentTickConfigPanel({
               style={{ fontSize: 10.5, lineHeight: 1.45, marginTop: 'auto' }}
             >
               {isDefaultAuto
-                ? '出厂默认 AUTO：点击「+」追加自定义图片/GIF 或内置表情，拖拽可排序。'
-                : '按列表顺序循环播放，静态图片播放1秒，GIF播放一轮，可以重复'}
+                ? '默认自动轮播：点击「+」添加自定义图片/GIF 或内置表情，支持拖拽排序。'
+                : '按顺序循环播放（静图展示 1 秒，GIF 播放一轮），支持重复添加。'}
             </div>
           </div>
         </div>
@@ -1053,7 +1070,6 @@ export function AgentTickConfigPanel({
         <h5>
           <Settings className="ic" />
           系统设置
-          <span className="muted">0x55 · 0x38 · 0x59</span>
         </h5>
 
         {hasBrightness && (
@@ -1223,8 +1239,8 @@ export function AgentTickConfigPanel({
               <div className="m-head">
                 <ListVideo style={{ width: 18, height: 18, color: 'var(--accent)' }} />
                 <div style={{ flex: 1 }}>
-                  <span className="eyebrow">MINUTE FACE PLAN · 0x3A</span>
-                  <h3>选择要追加的播放内容</h3>
+                  <span className="eyebrow">分钟表情播放列表</span>
+                  <h3>选择要添加的播放内容</h3>
                 </div>
                 <span className="chip mono">
                   已选 {plan.length} / {MINUTE_FACE_PLAN_MAX}
@@ -1242,7 +1258,29 @@ export function AgentTickConfigPanel({
                 className="m-body"
                 style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
               >
+                {/* 分类筛选切换 */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                  {(
+                    [
+                      ['all', '全部'],
+                      ['face', `动态表情 (${builtinFaceItems.length})`],
+                      ['icon', `动态图标 (${builtinIconItems.length})`],
+                      ['media', `图片/GIF (${sgpkMediaEntries.length})`],
+                    ] as const
+                  ).map(([tabId, label]) => (
+                    <button
+                      key={tabId}
+                      type="button"
+                      className={`btn xs ${pickerTab === tabId ? 'pri' : 'ghost'}`}
+                      onClick={() => setPickerTab(tabId)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
                 {/* 1. 特殊模式：AUTO 与 随机 */}
+                {pickerTab === 'all' && (
                 <div className="pl-picker-sec">
                   <div className="pl-picker-title">
                     <Sparkles style={{ width: 13, height: 13, color: 'var(--accent)' }} />
@@ -1266,18 +1304,18 @@ export function AgentTickConfigPanel({
                       <button
                         type="button"
                         className="pl-pick-play"
-                        title={isConnected ? '在实机上预览 AUTO（持续 10 秒）' : '请先连接实机'}
+                        title={isConnected ? '在设备上预览默认效果（10 秒）' : '请先连接设备'}
                         onClick={(e) => {
                           e.stopPropagation();
-                          onPlayFaceWireId(FACE_WIRE_AUTO, 'AUTO');
+                          onPlayFaceWireId(FACE_WIRE_AUTO, '默认自动轮播');
                         }}
                       >
                         <Play style={{ width: 9, height: 9, fill: 'currentColor' }} />
                       </button>
                       <Sparkles style={{ width: 16, height: 16, color: 'var(--accent)' }} />
-                      <b style={{ fontSize: 12.5 }}>AUTO</b>
+                      <b style={{ fontSize: 12.5 }}>自动</b>
                       <span className="muted" style={{ fontSize: 10.5 }}>
-                        出厂默认节奏（待机/惊讶/随机）
+                        默认自动轮播（待机 / 惊讶 / 随机）
                       </span>
                     </div>
 
@@ -1295,7 +1333,7 @@ export function AgentTickConfigPanel({
                       <button
                         type="button"
                         className="pl-pick-play"
-                        title={isConnected ? '在实机上预览随机表情（持续 10 秒）' : '请先连接实机'}
+                        title={isConnected ? '在设备上预览随机表情（10 秒）' : '请先连接设备'}
                         onClick={(e) => {
                           e.stopPropagation();
                           onPlayFaceWireId(FACE_WIRE_RANDOM, '随机内置');
@@ -1311,15 +1349,17 @@ export function AgentTickConfigPanel({
                     </div>
                   </div>
                 </div>
+                )}
 
                 {/* 2. 内置动态表情（0x01xxxxxx） */}
+                {(pickerTab === 'all' || pickerTab === 'face') && (
                 <div className="pl-picker-sec">
                   <div className="pl-picker-title">
                     <Smile style={{ width: 13, height: 13, color: '#ffb020' }} />
                     内置动态表情
                     <span className="mono muted">×{builtinFaceItems.length}</span>
                     <span className="muted" style={{ fontSize: 10.5, fontWeight: 500, marginLeft: 'auto' }}>
-                      点击卡片追加 · 点击右上角 ▶ 实机预览 10 秒
+                      点击卡片添加 · 点击右上角 ▶ 设备预览 10 秒
                     </span>
                   </div>
                   <div className="pl-picker-grid">
@@ -1331,21 +1371,22 @@ export function AgentTickConfigPanel({
                           role="button"
                           tabIndex={0}
                           className="pl-pick-card"
+                          style={{ padding: 6, gap: 5 }}
                           onClick={() => appendPlanItem(face.wireId)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
                               appendPlanItem(face.wireId);
                             }
                           }}
-                          title={`点击追加 · 0x${face.wireId.toString(16).padStart(8, '0')} (${face.key})`}
+                          title={`点击添加到播放列表 · ${zhLabel}`}
                         >
                           <button
                             type="button"
                             className="pl-pick-play"
                             title={
                               isConnected
-                                ? `在实机上预览「${zhLabel}」（持续 10 秒）`
-                                : '请先连接实机'
+                                ? `在设备上预览「${zhLabel}」（10 秒）`
+                                : '请先连接设备'
                             }
                             onClick={(e) => {
                               e.stopPropagation();
@@ -1354,19 +1395,22 @@ export function AgentTickConfigPanel({
                           >
                             <Play style={{ width: 9, height: 9, fill: 'currentColor' }} />
                           </button>
-                          <Smile style={{ width: 15, height: 15, color: '#ffb020' }} />
-                          <b style={{ fontSize: 12 }}>{zhLabel}</b>
-                          <span className="mono muted" style={{ fontSize: 9.5 }}>
-                            {face.key}
-                          </span>
+                          <BuiltinFaceCanvas
+                            kind="builtin-face"
+                            faceKey={face.key}
+                            width={84}
+                            height={56}
+                          />
+                          <b style={{ fontSize: 11.5 }}>{zhLabel}</b>
                         </div>
                       );
                     })}
                   </div>
                 </div>
+                )}
 
                 {/* 2b. 内置动态图标（0x02xxxxxx，PROC 固件专属） */}
-                {builtinIconItems.length > 0 && (
+                {(pickerTab === 'all' || pickerTab === 'icon') && builtinIconItems.length > 0 && (
                   <div className="pl-picker-sec">
                     <div className="pl-picker-title">
                       <Shapes style={{ width: 13, height: 13, color: '#22b8cf' }} />
@@ -1382,21 +1426,22 @@ export function AgentTickConfigPanel({
                             role="button"
                             tabIndex={0}
                             className="pl-pick-card"
+                            style={{ padding: 6, gap: 5 }}
                             onClick={() => appendPlanItem(icon.wireId)}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' || e.key === ' ') {
                                 appendPlanItem(icon.wireId);
                               }
                             }}
-                            title={`点击追加 · 0x${icon.wireId.toString(16).padStart(8, '0')} (${icon.key})`}
+                            title={`点击添加到播放列表 · ${zhLabel}`}
                           >
                             <button
                               type="button"
                               className="pl-pick-play"
                               title={
                                 isConnected
-                                  ? `在实机上预览图标「${zhLabel}」（持续 10 秒）`
-                                  : '请先连接实机'
+                                  ? `在设备上预览图标「${zhLabel}」（10 秒）`
+                                  : '请先连接设备'
                               }
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -1405,11 +1450,13 @@ export function AgentTickConfigPanel({
                             >
                               <Play style={{ width: 9, height: 9, fill: 'currentColor' }} />
                             </button>
-                            <Shapes style={{ width: 15, height: 15, color: '#22b8cf' }} />
-                            <b style={{ fontSize: 12 }}>{zhLabel}</b>
-                            <span className="mono muted" style={{ fontSize: 9.5 }}>
-                              {icon.key}
-                            </span>
+                            <BuiltinFaceCanvas
+                              kind="builtin-icon"
+                              faceKey={icon.key}
+                              width={84}
+                              height={56}
+                            />
+                            <b style={{ fontSize: 11.5 }}>{zhLabel}</b>
                           </div>
                         );
                       })}
@@ -1418,6 +1465,7 @@ export function AgentTickConfigPanel({
                 )}
 
                 {/* 3. 回读与上传的图片 / GIF 槽位 */}
+                {(pickerTab === 'all' || pickerTab === 'media') && (
                 <div className="pl-picker-sec">
                   <div className="pl-picker-title">
                     <ImageIcon style={{ width: 13, height: 13, color: 'var(--accent)' }} />
@@ -1448,8 +1496,8 @@ export function AgentTickConfigPanel({
                               className="pl-pick-play"
                               title={
                                 isConnected
-                                  ? `在实机上播放${slotLabel}（持续 10 秒）`
-                                  : '请先连接实机'
+                                  ? `在设备上播放${slotLabel}（10 秒）`
+                                  : '请先连接设备'
                               }
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -1496,10 +1544,11 @@ export function AgentTickConfigPanel({
                         border: '1px dashed var(--line-2)',
                       }}
                     >
-                      当前工作台暂无已上传或回读的 SGPK 图片/GIF 槽位。请先在上方「图片 / GIF 槽位」栏新增或连接实机回读。
+                      暂无可用的图片或 GIF 素材。请先在控制台的「图片 / GIF 槽位」中添加，或连接设备同步已有素材。
                     </div>
                   )}
                 </div>
+                )}
               </div>
 
               <div className="m-foot">

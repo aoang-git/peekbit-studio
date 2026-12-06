@@ -629,9 +629,11 @@ export function CommunityPanel({
           <div className="eyebrow">02 · Community</div>
           <h2>社区分享</h2>
         </div>
-        <span className="chip" style={{ marginLeft: 'auto', alignSelf: 'center' }}>
-          {isOfflineFallback ? '离线示例模式' : '云端直连 · 上传即显示'}
-        </span>
+        {isOfflineFallback && (
+          <span className="chip" style={{ marginLeft: 'auto', alignSelf: 'center' }}>
+            离线示例
+          </span>
+        )}
       </div>
 
       <div className="cm-toolbar">
@@ -697,7 +699,7 @@ export function CommunityPanel({
         {category === 'all' ? (
           baseFiltered.length === 0 ? (
             <div className="fw-empty">
-              暂无符合条件的云端作品；选择左侧硬件配置好外观/字体/GIF 后，可点「分享配置」发布第一个作品
+              暂无符合条件的作品，配置好外观、字体或动图后，可点击「分享配置」发布你的作品
             </div>
           ) : (
             <MasonryGrid minColWidth={300}>
@@ -729,7 +731,7 @@ export function CommunityPanel({
                         {customFonts[0] ? (
                           <FontClockPreview font={customFonts[0]} />
                         ) : (
-                          <div className="cm-loading-box">正在解码字库…</div>
+                          <div className="cm-loading-box">正在加载字体…</div>
                         )}
                         {item.hot && <span className="cm-hot-badge">热门</span>}
                       </div>
@@ -747,7 +749,7 @@ export function CommunityPanel({
                           </div>
                         ) : (
                           <div className="cm-loading-box">
-                            {resolved?.status === 'loading' ? '正在解码媒体…' : '暂无媒体槽'}
+                            {resolved?.status === 'loading' ? '正在加载素材…' : '暂无素材'}
                           </div>
                         )}
                         {item.hot && <span className="cm-hot-badge">热门</span>}
@@ -822,17 +824,17 @@ export function CommunityPanel({
                           {isConfigItem ? (
                             <>
                               <Zap style={{ width: 13, height: 13 }} />
-                              拉取到配置面板
+                              应用到工作台
                             </>
                           ) : item.type === 'font' ? (
                             <>
                               <Plus style={{ width: 13, height: 13 }} />
-                              追加字库槽
+                              添加字体
                             </>
                           ) : (
                             <>
                               <Plus style={{ width: 13, height: 13 }} />
-                              追加媒体槽
+                              添加素材
                             </>
                           )}
                         </button>
@@ -847,7 +849,7 @@ export function CommunityPanel({
           extractedMediaCards.length === 0 ? (
             <div className="fw-empty">
               {anyLoading
-                ? '正在加载并解码社区图片 / GIF 资源…'
+                ? '正在加载图片 / GIF 素材…'
                 : '暂无符合条件的图片 / GIF 素材'}
             </div>
           ) : (
@@ -876,7 +878,7 @@ export function CommunityPanel({
                           onClick={() => onAppendCommunityMedia(item, media)}
                         >
                           <Plus style={{ width: 12, height: 12 }} />
-                          追加到媒体槽
+                          添加到素材槽
                         </button>
                       </div>
                     </div>
@@ -888,7 +890,7 @@ export function CommunityPanel({
         ) : extractedFontCards.length === 0 ? (
           <div className="fw-empty">
             {anyLoading
-              ? '正在加载并解码社区字库资源…'
+              ? '正在加载字体素材…'
               : '暂无符合条件的字体素材'}
           </div>
         ) : (
@@ -904,19 +906,19 @@ export function CommunityPanel({
                     <FontClockPreview font={font} />
                   </div>
                   <div className="card-body compact">
-                    <div className="cm-font-title">{font.name || '自定义字库'}</div>
+                    <div className="cm-font-title">{font.name || '自定义字体'}</div>
                     {renderCardMeta(item, false)}
                     <div className="card-foot">
                       <span className={`fit ${isCompat ? 'muted' : 'no'}`}>
                         {!isCompat && <AlertTriangle style={{ width: 12, height: 12 }} />}
-                        SFNT v2
+                        点阵字体
                       </span>
                       <button
                         className={`btn xs cm-act-btn${isCompat ? ' compat' : ''}`}
                         onClick={() => onAppendCommunityFont(item, font)}
                       >
                         <Plus style={{ width: 12, height: 12 }} />
-                        追加到字库槽
+                        添加到字体槽
                       </button>
                     </div>
                   </div>
