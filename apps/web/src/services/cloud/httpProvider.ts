@@ -484,8 +484,7 @@ export class HttpCloudProvider implements ICloudProvider {
     file: File;
     fileName?: string;
     description?: string;
-    websiteUrl?: string;
-    githubUrl?: string;
+    links?: Array<{ label: string; url: string }>;
     images?: File[];
     sortOrder?: number;
   }): Promise<DownloadFileRecord> {
@@ -493,8 +492,9 @@ export class HttpCloudProvider implements ICloudProvider {
     form.append('file', payload.file);
     if (payload.fileName?.trim()) form.append('fileName', payload.fileName.trim());
     if (payload.description !== undefined) form.append('description', payload.description.trim());
-    if (payload.websiteUrl?.trim()) form.append('websiteUrl', payload.websiteUrl.trim());
-    if (payload.githubUrl?.trim()) form.append('githubUrl', payload.githubUrl.trim());
+    if (payload.links !== undefined) {
+      form.append('links', JSON.stringify(payload.links));
+    }
     if (payload.images?.length) {
       for (const img of payload.images) {
         form.append('images', img);
@@ -514,8 +514,7 @@ export class HttpCloudProvider implements ICloudProvider {
       file?: File;
       fileName?: string;
       description?: string;
-      websiteUrl?: string;
-      githubUrl?: string;
+      links?: Array<{ label: string; url: string }>;
       keepImageSha256s?: string[];
       images?: File[];
       sortOrder?: number;
@@ -530,8 +529,9 @@ export class HttpCloudProvider implements ICloudProvider {
       if (payload.file) form.append('file', payload.file);
       if (payload.fileName !== undefined) form.append('fileName', payload.fileName.trim());
       if (payload.description !== undefined) form.append('description', payload.description.trim());
-      if (payload.websiteUrl !== undefined) form.append('websiteUrl', payload.websiteUrl.trim());
-      if (payload.githubUrl !== undefined) form.append('githubUrl', payload.githubUrl.trim());
+      if (payload.links !== undefined) {
+        form.append('links', JSON.stringify(payload.links));
+      }
       if (payload.keepImageSha256s !== undefined) {
         form.append('keepImageSha256s', JSON.stringify(payload.keepImageSha256s));
       }
@@ -553,8 +553,7 @@ export class HttpCloudProvider implements ICloudProvider {
       body: JSON.stringify({
         fileName: payload.fileName,
         description: payload.description,
-        websiteUrl: payload.websiteUrl,
-        githubUrl: payload.githubUrl,
+        links: payload.links,
         sortOrder: payload.sortOrder,
       }),
     });

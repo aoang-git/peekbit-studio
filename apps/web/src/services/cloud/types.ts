@@ -162,6 +162,11 @@ export interface DownloadImageRecord {
   directPath: string;
 }
 
+export interface DownloadLinkRecord {
+  label: string;
+  url: string;
+}
+
 export interface DownloadFileRecord {
   id: number;
   fileName: string;
@@ -171,6 +176,7 @@ export interface DownloadFileRecord {
   fileSize: number;
   websiteUrl?: string;
   githubUrl?: string;
+  links?: DownloadLinkRecord[];
   images?: DownloadImageRecord[];
   downloadsCount: number;
   sortOrder: number;

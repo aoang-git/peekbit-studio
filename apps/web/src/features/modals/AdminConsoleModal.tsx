@@ -3,9 +3,13 @@ import {
   Box,
   Check,
   Cpu,
+  ExternalLink,
   Eye,
   EyeOff,
+  FileArchive,
+  ImagePlus,
   KeyRound,
+  Link2,
   Pencil,
   Plus,
   ShieldCheck,
@@ -22,6 +26,7 @@ import type {
   AdminFirmwareRecord,
   AdminUserRecord,
   DownloadFileRecord,
+  DownloadLinkRecord,
   FirmwareAppRecord,
 } from '@/services/cloud/types';
 
@@ -31,6 +36,68 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function extractExtLabel(fileName: string): string {
+  const idx = fileName.lastIndexOf('.');
+  if (idx <= 0 || idx === fileName.length - 1) return 'FILE';
+  return fileName.slice(idx + 1).toUpperCase().slice(0, 6);
+}
+
+function resolveDownloadLinks(item: DownloadFileRecord): DownloadLinkRecord[] {
+  if (item.links && item.links.length > 0) return item.links;
+  const fallback: DownloadLinkRecord[] = [];
+  if (item.websiteUrl?.trim()) fallback.push({ label: '官网', url: item.websiteUrl.trim() });
+  if (item.githubUrl?.trim()) fallback.push({ label: 'GitHub', url: item.githubUrl.trim() });
+  return fallback;
+}
+
+function LocalImageTile({
+  file,
+  isCover,
+  canSetCover,
+  onSetCover,
+  onRemove,
+}: {
+  file: File;
+  isCover: boolean;
+  canSetCover: boolean;
+  onSetCover: () => void;
+  onRemove: () => void;
+}) {
+  const [previewUrl, setPreviewUrl] = useState<string>('');
+
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  return (
+    <div className={`dl-img-tile${isCover ? ' is-cover' : ''}`} title={file.name}>
+      {previewUrl && <img src={previewUrl} alt={file.name} />}
+      {isCover ? (
+        <span className="dl-img-cover-tag">头图</span>
+      ) : canSetCover ? (
+        <button
+          type="button"
+          className="dl-img-set-cover"
+          onClick={onSetCover}
+          title="设为头图"
+        >
+          设为头图
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="dl-img-remove"
+        onClick={onRemove}
+        title="移除图片"
+      >
+        <X style={{ width: 11, height: 11 }} />
+      </button>
+    </div>
+  );
 }
 
 export function AdminConsoleModal({
@@ -64,8 +131,7 @@ export function AdminConsoleModal({
   const [dlFile, setDlFile] = useState<File | null>(null);
   const [dlFileName, setDlFileName] = useState('');
   const [dlDescription, setDlDescription] = useState('');
-  const [dlWebsiteUrl, setDlWebsiteUrl] = useState('');
-  const [dlGithubUrl, setDlGithubUrl] = useState('');
+  const [dlLinks, setDlLinks] = useState<DownloadLinkRecord[]>([]);
   const [dlImages, setDlImages] = useState<File[]>([]);
   const [dlUploading, setDlUploading] = useState(false);
   const dlFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -73,11 +139,11 @@ export function AdminConsoleModal({
   const [editingDlId, setEditingDlId] = useState<number | null>(null);
   const [editDlName, setEditDlName] = useState('');
   const [editDlDesc, setEditDlDesc] = useState('');
-  const [editDlWebsiteUrl, setEditDlWebsiteUrl] = useState('');
-  const [editDlGithubUrl, setEditDlGithubUrl] = useState('');
+  const [editDlLinks, setEditDlLinks] = useState<DownloadLinkRecord[]>([]);
   const [editKeepImageSha256s, setEditKeepImageSha256s] = useState<string[]>([]);
   const [editNewImages, setEditNewImages] = useState<File[]>([]);
   const [editDlFile, setEditDlFile] = useState<File | null>(null);
+  const [editDlSaving, setEditDlSaving] = useState(false);
   const editDlFileInputRef = useRef<HTMLInputElement | null>(null);
   const editDlImagesInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -216,27 +282,46 @@ export function AdminConsoleModal({
     }
   };
 
+  const validateDraftLinks = (links: DownloadLinkRecord[]): DownloadLinkRecord[] | null => {
+    const cleaned: DownloadLinkRecord[] = [];
+    for (const row of links) {
+      const label = row.label.trim();
+      const url = row.url.trim();
+      if (!label && !url) continue;
+      if (!label || !url) {
+        onNotify('请同时填写链接名称与链接地址');
+        return null;
+      }
+      if (!/^https?:\/\//i.test(url)) {
+        onNotify(`链接「${label}」需要以 http:// 或 https:// 开头`);
+        return null;
+      }
+      cleaned.push({ label, url });
+    }
+    return cleaned;
+  };
+
   const handleUploadDownloadFile = async () => {
     if (!dlFile) {
       onNotify('请先选择要上传的文件');
       return;
     }
+    const cleanedLinks = validateDraftLinks(dlLinks);
+    if (!cleanedLinks) return;
     setDlUploading(true);
     try {
       const created = await httpCloudProvider.adminUploadDownload({
         file: dlFile,
         fileName: dlFileName.trim() || dlFile.name,
         description: dlDescription.trim(),
-        websiteUrl: dlWebsiteUrl.trim() || undefined,
-        githubUrl: dlGithubUrl.trim() || undefined,
+        links: cleanedLinks,
         images: dlImages.length > 0 ? dlImages : undefined,
       });
       onNotify(`已上传资源文件：${created.fileName}`);
       setDlFile(null);
       setDlFileName('');
       setDlDescription('');
-      setDlWebsiteUrl('');
-      setDlGithubUrl('');
+      setDlLinks([]);
       setDlImages([]);
       await refreshAll();
       onChanged();
@@ -252,13 +337,15 @@ export function AdminConsoleModal({
       onNotify('文件名不能为空');
       return;
     }
+    const cleanedLinks = validateDraftLinks(editDlLinks);
+    if (!cleanedLinks) return;
+    setEditDlSaving(true);
     try {
       await httpCloudProvider.adminUpdateDownload(id, {
         file: editDlFile ?? undefined,
         fileName: editDlName.trim(),
         description: editDlDesc.trim(),
-        websiteUrl: editDlWebsiteUrl.trim(),
-        githubUrl: editDlGithubUrl.trim(),
+        links: cleanedLinks,
         keepImageSha256s: editKeepImageSha256s,
         images: editNewImages.length > 0 ? editNewImages : undefined,
       });
@@ -270,6 +357,8 @@ export function AdminConsoleModal({
       onChanged();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '更新资源文件失败');
+    } finally {
+      setEditDlSaving(false);
     }
   };
 
@@ -602,309 +691,474 @@ export function AdminConsoleModal({
 
           {tab === 'downloads' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div
-                style={{
-                  border: '1px solid var(--line)',
-                  borderRadius: 12,
-                  padding: 14,
-                  background: 'var(--panel-2)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                }}
-              >
-                <div style={{ fontWeight: 700, fontSize: 13 }}>上传资源下载文件</div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: 8 }}>
-                  <input
-                    className="input"
-                    placeholder="文件名（含后缀，如：外壳.stl）"
-                    value={dlFileName}
-                    onChange={(e) => setDlFileName(e.target.value)}
-                  />
-                  <input
-                    className="input"
-                    placeholder="文件说明（如：适用于3D打印加工的外壳模型）"
-                    value={dlDescription}
-                    onChange={(e) => setDlDescription(e.target.value)}
-                  />
+              {/* 上传新资源文件卡片 */}
+              <div className="dl-form-card">
+                <div className="dl-form-head">
+                  <div className="dl-form-title">
+                    <Upload style={{ width: 15, height: 15, color: 'var(--accent)' }} />
+                    上传资源下载文件
+                  </div>
+                  <span className="muted" style={{ fontSize: 11.5 }}>
+                    支持任意文件格式 · 单文件上限 50 MB
+                  </span>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  <input
-                    className="input"
-                    placeholder="可选：官网链接（https://...）"
-                    value={dlWebsiteUrl}
-                    onChange={(e) => setDlWebsiteUrl(e.target.value)}
-                  />
-                  <input
-                    className="input"
-                    placeholder="可选：GitHub 地址（https://github.com/...）"
-                    value={dlGithubUrl}
-                    onChange={(e) => setDlGithubUrl(e.target.value)}
-                  />
+
+                {/* 1. 选择文件 */}
+                <button
+                  type="button"
+                  className={`dl-file-drop${dlFile ? ' has-file' : ''}`}
+                  onClick={() => dlFileInputRef.current?.click()}
+                >
+                  <div className="dl-file-drop-ic">
+                    <FileArchive style={{ width: 17, height: 17 }} />
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontWeight: 700,
+                        fontSize: 13,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {dlFile ? dlFile.name : '点击选择本地文件'}
+                    </div>
+                    <div className="muted" style={{ fontSize: 11.5, marginTop: 1 }}>
+                      {dlFile
+                        ? `${formatBytes(dlFile.size)} · 点击可重新选择`
+                        : '如：上位机安装包、3D 外壳 .stl、说明文档等'}
+                    </div>
+                  </div>
+                  <span className="btn xs" style={{ pointerEvents: 'none' }}>
+                    {dlFile ? '更换文件' : '浏览文件'}
+                  </span>
+                </button>
+                <input
+                  ref={dlFileInputRef}
+                  type="file"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const picked = e.target.files?.[0] ?? null;
+                    setDlFile(picked);
+                    if (picked) setDlFileName(picked.name);
+                    e.target.value = '';
+                  }}
+                />
+
+                {/* 2. 文件名与说明 */}
+                <div className="dl-field-grid">
+                  <div className="dl-field">
+                    <label className="dl-field-label">
+                      <span>显示文件名</span>
+                      <span className="dl-field-hint">含后缀</span>
+                    </label>
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="例如：PeekBit外壳.stl"
+                      value={dlFileName}
+                      onChange={(e) => setDlFileName(e.target.value)}
+                    />
+                  </div>
+                  <div className="dl-field">
+                    <label className="dl-field-label">
+                      <span>文件说明</span>
+                      <span className="dl-field-hint">可选</span>
+                    </label>
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="例如：适用于 3D 打印加工的外壳模型"
+                      value={dlDescription}
+                      onChange={(e) => setDlDescription(e.target.value)}
+                    />
+                  </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn sm"
-                    onClick={() => dlFileInputRef.current?.click()}
-                  >
-                    <Upload className="ic" style={{ width: 13, height: 13 }} />
-                    {dlFile
-                      ? `${dlFile.name} (${formatBytes(dlFile.size)})`
-                      : '选择本地文件（上限 50 MB）'}
-                  </button>
-                  <input
-                    ref={dlFileInputRef}
-                    type="file"
-                    style={{ display: 'none' }}
-                    onChange={(e) => {
-                      const picked = e.target.files?.[0] ?? null;
-                      setDlFile(picked);
-                      if (picked && !dlFileName.trim()) {
-                        setDlFileName(picked.name);
-                      } else if (picked) {
-                        setDlFileName(picked.name);
+
+                {/* 3. 自定义跳转链接 */}
+                <div className="dl-field">
+                  <div className="dl-field-label">
+                    <span>跳转链接（可选）</span>
+                    <button
+                      type="button"
+                      className="btn xs ghost"
+                      disabled={dlLinks.length >= 8}
+                      onClick={() =>
+                        setDlLinks((prev) => [...prev, { label: '', url: '' }])
                       }
-                      e.target.value = '';
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="btn sm ghost"
-                    onClick={() => dlImagesInputRef.current?.click()}
-                  >
-                    <Plus className="ic" style={{ width: 13, height: 13 }} />
-                    附加图片（实物图/二维码，{dlImages.length}/6）
-                  </button>
-                  <input
-                    ref={dlImagesInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif"
-                    multiple
-                    style={{ display: 'none' }}
-                    onChange={(e) => {
-                      const picked = Array.from(e.target.files ?? []);
-                      if (picked.length > 0) {
-                        setDlImages((prev) => [...prev, ...picked].slice(0, 6));
-                      }
-                      e.target.value = '';
-                    }}
-                  />
+                    >
+                      <Plus style={{ width: 12, height: 12 }} />
+                      添加链接 ({dlLinks.length}/8)
+                    </button>
+                  </div>
+                  {dlLinks.length === 0 ? (
+                    <div className="muted" style={{ fontSize: 11.5 }}>
+                      可自由添加官网、GitHub、文档、购买页等任意名称的跳转链接。
+                    </div>
+                  ) : (
+                    <div className="dl-links-list">
+                      {dlLinks.map((lnk, idx) => (
+                        <div key={idx} className="dl-link-row">
+                          <input
+                            type="text"
+                            className="input"
+                            placeholder="链接名称（如：官网）"
+                            value={lnk.label}
+                            onChange={(e) =>
+                              setDlLinks((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, label: e.target.value } : r,
+                                ),
+                              )
+                            }
+                          />
+                          <input
+                            type="url"
+                            className="input"
+                            placeholder="https://..."
+                            value={lnk.url}
+                            onChange={(e) =>
+                              setDlLinks((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, url: e.target.value } : r,
+                                ),
+                              )
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="btn xs ghost"
+                            style={{ padding: 0, width: 30, color: 'var(--muted)' }}
+                            title="删除此链接"
+                            onClick={() =>
+                              setDlLinks((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                          >
+                            <Trash2 style={{ width: 13, height: 13 }} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* 4. 配图（第一张作为头图） */}
+                <div className="dl-field">
+                  <div className="dl-field-label">
+                    <span>配图 · 实物图 / 二维码（可选，{dlImages.length}/6）</span>
+                    <span className="dl-field-hint">第一张将作为左侧头图替换格式图标</span>
+                  </div>
+                  <div className="dl-img-grid">
+                    {dlImages.map((img, idx) => (
+                      <LocalImageTile
+                        key={`${img.name}-${img.lastModified}-${idx}`}
+                        file={img}
+                        isCover={idx === 0}
+                        canSetCover={idx > 0}
+                        onSetCover={() =>
+                          setDlImages((prev) => [
+                            prev[idx]!,
+                            ...prev.filter((_, i) => i !== idx),
+                          ])
+                        }
+                        onRemove={() =>
+                          setDlImages((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                      />
+                    ))}
+                    {dlImages.length < 6 && (
+                      <button
+                        type="button"
+                        className="dl-img-add"
+                        onClick={() => dlImagesInputRef.current?.click()}
+                      >
+                        <ImagePlus style={{ width: 18, height: 18 }} />
+                        <span>添加图片</span>
+                      </button>
+                    )}
+                    <input
+                      ref={dlImagesInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      multiple
+                      style={{ display: 'none' }}
+                      onChange={(e) => {
+                        const picked = Array.from(e.target.files ?? []);
+                        if (picked.length > 0) {
+                          setDlImages((prev) => [...prev, ...picked].slice(0, 6));
+                        }
+                        e.target.value = '';
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="dl-form-foot">
                   <button
                     type="button"
                     className="btn sm primary"
-                    style={{ marginLeft: 'auto' }}
                     disabled={!dlFile || dlUploading}
                     onClick={() => void handleUploadDownloadFile()}
                   >
-                    <Plus className="ic" style={{ width: 13, height: 13 }} />
-                    {dlUploading ? '上传中…' : '上传文件'}
+                    <Upload className="ic" style={{ width: 13, height: 13 }} />
+                    {dlUploading ? '上传中…' : '上传资源文件'}
                   </button>
                 </div>
-                {dlImages.length > 0 && (
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {dlImages.map((img, idx) => (
-                      <span
-                        key={`${img.name}-${idx}`}
-                        className="chip"
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                      >
-                        <span>{img.name}</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDlImages((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          style={{
-                            border: 0,
-                            background: 'none',
-                            color: 'var(--muted)',
-                            cursor: 'pointer',
-                            padding: 0,
-                            display: 'inline-flex',
-                          }}
-                          title="移除图片"
-                        >
-                          <X style={{ width: 11, height: 11 }} />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {/* 已上传资源列表 */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {downloadFiles.length === 0 ? (
-                  <div className="muted" style={{ fontSize: 12.5, padding: 12 }}>
+                  <div className="muted" style={{ fontSize: 12.5, padding: 12, textAlign: 'center' }}>
                     暂无已上传的资源文件。
                   </div>
                 ) : (
                   downloadFiles.map((item) => {
                     const isEditing = editingDlId === item.id;
-                    return (
-                      <div
-                        key={item.id}
-                        style={{
-                          border: '1px solid var(--line)',
-                          borderRadius: 11,
-                          padding: '10px 12px',
-                          background: 'var(--panel-2)',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 8,
-                        }}
-                      >
-                        {isEditing ? (
-                          <>
-                            <div
-                              style={{
-                                display: 'grid',
-                                gridTemplateColumns: '1fr 1.4fr',
-                                gap: 8,
-                              }}
-                            >
+                    const itemLinks = resolveDownloadLinks(item);
+                    const coverImg = item.images?.[0];
+                    const keptImageObjs = editKeepImageSha256s
+                      .map((sha) => (item.images ?? []).find((img) => img.sha256 === sha))
+                      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+                    const totalEditImages = keptImageObjs.length + editNewImages.length;
+
+                    if (isEditing) {
+                      return (
+                        <div key={item.id} className="dl-form-card editing">
+                          <div className="dl-form-head">
+                            <div className="dl-form-title">
+                              <Pencil style={{ width: 14, height: 14, color: 'var(--accent)' }} />
+                              编辑资源文件
+                            </div>
+                            <span className="muted mono" style={{ fontSize: 11 }}>
+                              ID #{item.id} · 当前 {formatBytes(item.fileSize)}
+                            </span>
+                          </div>
+
+                          {/* 替换文件实体 */}
+                          <button
+                            type="button"
+                            className={`dl-file-drop${editDlFile ? ' has-file' : ''}`}
+                            onClick={() => editDlFileInputRef.current?.click()}
+                          >
+                            <div className="dl-file-drop-ic">
+                              <FileArchive style={{ width: 16, height: 16 }} />
+                            </div>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div
+                                style={{
+                                  fontWeight: 700,
+                                  fontSize: 12.5,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {editDlFile
+                                  ? `将替换为：${editDlFile.name}`
+                                  : `当前文件：${item.fileName}`}
+                              </div>
+                              <div className="muted" style={{ fontSize: 11 }}>
+                                {editDlFile
+                                  ? `${formatBytes(editDlFile.size)} · 保存后生效`
+                                  : '可选：点击选择新文件以替换实体（不选则保持原文件）'}
+                              </div>
+                            </div>
+                            <span className="btn xs" style={{ pointerEvents: 'none' }}>
+                              替换文件
+                            </span>
+                          </button>
+                          <input
+                            ref={editDlFileInputRef}
+                            type="file"
+                            style={{ display: 'none' }}
+                            onChange={(e) => {
+                              const picked = e.target.files?.[0] ?? null;
+                              setEditDlFile(picked);
+                              if (picked) setEditDlName(picked.name);
+                              e.target.value = '';
+                            }}
+                          />
+
+                          {/* 文件名与说明 */}
+                          <div className="dl-field-grid">
+                            <div className="dl-field">
+                              <label className="dl-field-label">
+                                <span>显示文件名</span>
+                                <span className="dl-field-hint">含后缀</span>
+                              </label>
                               <input
+                                type="text"
                                 className="input"
                                 placeholder="文件名（含后缀）"
                                 value={editDlName}
                                 onChange={(e) => setEditDlName(e.target.value)}
                               />
+                            </div>
+                            <div className="dl-field">
+                              <label className="dl-field-label">
+                                <span>文件说明</span>
+                                <span className="dl-field-hint">可选</span>
+                              </label>
                               <input
+                                type="text"
                                 className="input"
                                 placeholder="文件说明"
                                 value={editDlDesc}
                                 onChange={(e) => setEditDlDesc(e.target.value)}
                               />
                             </div>
-                            <div
-                              style={{
-                                display: 'grid',
-                                gridTemplateColumns: '1fr 1fr',
-                                gap: 8,
-                              }}
-                            >
-                              <input
-                                className="input"
-                                placeholder="可选：官网链接（https://...）"
-                                value={editDlWebsiteUrl}
-                                onChange={(e) => setEditDlWebsiteUrl(e.target.value)}
-                              />
-                              <input
-                                className="input"
-                                placeholder="可选：GitHub 地址（https://github.com/...）"
-                                value={editDlGithubUrl}
-                                onChange={(e) => setEditDlGithubUrl(e.target.value)}
-                              />
-                            </div>
-                            {((item.images ?? []).some((img) =>
-                              editKeepImageSha256s.includes(img.sha256),
-                            ) ||
-                              editNewImages.length > 0) && (
-                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                                {(item.images ?? [])
-                                  .filter((img) => editKeepImageSha256s.includes(img.sha256))
-                                  .map((img) => (
-                                    <div
-                                      key={img.sha256}
-                                      style={{
-                                        position: 'relative',
-                                        width: 44,
-                                        height: 44,
-                                        borderRadius: 6,
-                                        overflow: 'hidden',
-                                        border: '1px solid var(--line)',
-                                      }}
-                                    >
-                                      <img
-                                        src={httpCloudProvider.getDownloadImageUrl(img)}
-                                        alt="已上传图片"
-                                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                      />
-                                      <button
-                                        type="button"
-                                        title="移除该图片"
-                                        onClick={() =>
-                                          setEditKeepImageSha256s((prev) =>
-                                            prev.filter((s) => s !== img.sha256),
-                                          )
-                                        }
-                                        style={{
-                                          position: 'absolute',
-                                          top: 2,
-                                          right: 2,
-                                          width: 15,
-                                          height: 15,
-                                          borderRadius: 999,
-                                          border: 0,
-                                          background: 'rgba(0,0,0,0.72)',
-                                          color: '#fff',
-                                          display: 'grid',
-                                          placeItems: 'center',
-                                          cursor: 'pointer',
-                                          padding: 0,
-                                        }}
-                                      >
-                                        <X style={{ width: 10, height: 10 }} />
-                                      </button>
-                                    </div>
-                                  ))}
-                                {editNewImages.map((img, idx) => (
-                                  <span
-                                    key={`${img.name}-${idx}`}
-                                    className="chip"
-                                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                                  >
-                                    <span>+{img.name}</span>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setEditNewImages((prev) => prev.filter((_, i) => i !== idx))
-                                      }
-                                      style={{
-                                        border: 0,
-                                        background: 'none',
-                                        color: 'var(--muted)',
-                                        cursor: 'pointer',
-                                        padding: 0,
-                                        display: 'inline-flex',
-                                      }}
-                                    >
-                                      <X style={{ width: 11, height: 11 }} />
-                                    </button>
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                              <button
-                                type="button"
-                                className="btn xs"
-                                onClick={() => editDlFileInputRef.current?.click()}
-                              >
-                                <Upload style={{ width: 12, height: 12 }} />
-                                {editDlFile
-                                  ? `替换文件：${editDlFile.name}`
-                                  : '可选：替换文件实体'}
-                              </button>
-                              <input
-                                ref={editDlFileInputRef}
-                                type="file"
-                                style={{ display: 'none' }}
-                                onChange={(e) => {
-                                  const picked = e.target.files?.[0] ?? null;
-                                  setEditDlFile(picked);
-                                  if (picked) setEditDlName(picked.name);
-                                  e.target.value = '';
-                                }}
-                              />
+                          </div>
+
+                          {/* 自定义跳转链接 */}
+                          <div className="dl-field">
+                            <div className="dl-field-label">
+                              <span>跳转链接（可选）</span>
                               <button
                                 type="button"
                                 className="btn xs ghost"
-                                onClick={() => editDlImagesInputRef.current?.click()}
+                                disabled={editDlLinks.length >= 8}
+                                onClick={() =>
+                                  setEditDlLinks((prev) => [...prev, { label: '', url: '' }])
+                                }
                               >
                                 <Plus style={{ width: 12, height: 12 }} />
-                                添加图片（{editKeepImageSha256s.length + editNewImages.length}/6）
+                                添加链接 ({editDlLinks.length}/8)
                               </button>
+                            </div>
+                            {editDlLinks.length === 0 ? (
+                              <div className="muted" style={{ fontSize: 11.5 }}>
+                                暂无跳转链接，点击右上角可添加自定义名称的外部链接。
+                              </div>
+                            ) : (
+                              <div className="dl-links-list">
+                                {editDlLinks.map((lnk, idx) => (
+                                  <div key={idx} className="dl-link-row">
+                                    <input
+                                      type="text"
+                                      className="input"
+                                      placeholder="链接名称（如：官网）"
+                                      value={lnk.label}
+                                      onChange={(e) =>
+                                        setEditDlLinks((prev) =>
+                                          prev.map((r, i) =>
+                                            i === idx ? { ...r, label: e.target.value } : r,
+                                          ),
+                                        )
+                                      }
+                                    />
+                                    <input
+                                      type="url"
+                                      className="input"
+                                      placeholder="https://..."
+                                      value={lnk.url}
+                                      onChange={(e) =>
+                                        setEditDlLinks((prev) =>
+                                          prev.map((r, i) =>
+                                            i === idx ? { ...r, url: e.target.value } : r,
+                                          ),
+                                        )
+                                      }
+                                    />
+                                    <button
+                                      type="button"
+                                      className="btn xs ghost"
+                                      style={{ padding: 0, width: 30, color: 'var(--muted)' }}
+                                      title="删除此链接"
+                                      onClick={() =>
+                                        setEditDlLinks((prev) =>
+                                          prev.filter((_, i) => i !== idx),
+                                        )
+                                      }
+                                    >
+                                      <Trash2 style={{ width: 13, height: 13 }} />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* 配图管理 */}
+                          <div className="dl-field">
+                            <div className="dl-field-label">
+                              <span>配图（{totalEditImages}/6）</span>
+                              <span className="dl-field-hint">第一张将作为左侧头图显示</span>
+                            </div>
+                            <div className="dl-img-grid">
+                              {keptImageObjs.map((img, idx) => (
+                                <div
+                                  key={img.sha256}
+                                  className={`dl-img-tile${idx === 0 ? ' is-cover' : ''}`}
+                                >
+                                  <img
+                                    src={httpCloudProvider.getDownloadImageUrl(img)}
+                                    alt="已上传图片"
+                                  />
+                                  {idx === 0 ? (
+                                    <span className="dl-img-cover-tag">头图</span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="dl-img-set-cover"
+                                      onClick={() =>
+                                        setEditKeepImageSha256s((prev) => [
+                                          img.sha256,
+                                          ...prev.filter((s) => s !== img.sha256),
+                                        ])
+                                      }
+                                      title="设为头图"
+                                    >
+                                      设为头图
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="dl-img-remove"
+                                    title="移除该图片"
+                                    onClick={() =>
+                                      setEditKeepImageSha256s((prev) =>
+                                        prev.filter((s) => s !== img.sha256),
+                                      )
+                                    }
+                                  >
+                                    <X style={{ width: 11, height: 11 }} />
+                                  </button>
+                                </div>
+                              ))}
+                              {editNewImages.map((img, idx) => {
+                                const isFirstOverall = keptImageObjs.length === 0 && idx === 0;
+                                return (
+                                  <LocalImageTile
+                                    key={`${img.name}-${img.lastModified}-${idx}`}
+                                    file={img}
+                                    isCover={isFirstOverall}
+                                    canSetCover={keptImageObjs.length === 0 && idx > 0}
+                                    onSetCover={() =>
+                                      setEditNewImages((prev) => [
+                                        prev[idx]!,
+                                        ...prev.filter((_, i) => i !== idx),
+                                      ])
+                                    }
+                                    onRemove={() =>
+                                      setEditNewImages((prev) =>
+                                        prev.filter((_, i) => i !== idx),
+                                      )
+                                    }
+                                  />
+                                );
+                              })}
+                              {totalEditImages < 6 && (
+                                <button
+                                  type="button"
+                                  className="dl-img-add"
+                                  onClick={() => editDlImagesInputRef.current?.click()}
+                                >
+                                  <ImagePlus style={{ width: 18, height: 18 }} />
+                                  <span>添加图片</span>
+                                </button>
+                              )}
                               <input
                                 ref={editDlImagesInputRef}
                                 type="file"
@@ -915,103 +1169,163 @@ export function AdminConsoleModal({
                                   const picked = Array.from(e.target.files ?? []);
                                   const remain = Math.max(0, 6 - editKeepImageSha256s.length);
                                   if (picked.length > 0 && remain > 0) {
-                                    setEditNewImages((prev) => [...prev, ...picked].slice(0, remain));
+                                    setEditNewImages((prev) =>
+                                      [...prev, ...picked].slice(0, remain),
+                                    );
                                   }
                                   e.target.value = '';
                                 }}
                               />
-                              <span className="spacer" />
-                              <button
-                                type="button"
-                                className="btn xs ghost"
-                                onClick={() => {
-                                  setEditingDlId(null);
-                                  setEditDlFile(null);
-                                  setEditNewImages([]);
-                                }}
-                              >
-                                取消
-                              </button>
-                              <button
-                                type="button"
-                                className="btn xs primary"
-                                onClick={() => void handleSaveEditDownload(item.id)}
-                              >
-                                <Check style={{ width: 12, height: 12 }} />
-                                保存
-                              </button>
                             </div>
-                          </>
-                        ) : (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              <div
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: 8,
-                                  fontWeight: 700,
-                                  fontSize: 13,
-                                }}
-                              >
-                                <span className="mono">{item.fileName}</span>
-                                <span className="muted mono" style={{ fontSize: 11, fontWeight: 500 }}>
-                                  {formatBytes(item.fileSize)} · 下载 {item.downloadsCount} 次
-                                </span>
-                              </div>
-                              {item.description && (
-                                <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                                  {item.description}
-                                </div>
-                              )}
-                              {(item.websiteUrl || item.githubUrl || (item.images?.length ?? 0) > 0) && (
-                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
-                                  {item.websiteUrl && (
-                                    <span className="chip" style={{ fontSize: 10.5 }}>官网</span>
-                                  )}
-                                  {item.githubUrl && (
-                                    <span className="chip" style={{ fontSize: 10.5 }}>GitHub</span>
-                                  )}
-                                  {(item.images?.length ?? 0) > 0 && (
-                                    <span className="chip" style={{ fontSize: 10.5 }}>
-                                      {item.images!.length} 张图片
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                            </div>
+                          </div>
+
+                          <div className="dl-form-foot">
                             <button
                               type="button"
-                              className="btn xs"
+                              className="btn sm ghost"
                               onClick={() => {
-                                setEditingDlId(item.id);
-                                setEditDlName(item.fileName);
-                                setEditDlDesc(item.description);
-                                setEditDlWebsiteUrl(item.websiteUrl ?? '');
-                                setEditDlGithubUrl(item.githubUrl ?? '');
-                                setEditKeepImageSha256s((item.images ?? []).map((img) => img.sha256));
-                                setEditNewImages([]);
+                                setEditingDlId(null);
                                 setEditDlFile(null);
+                                setEditNewImages([]);
                               }}
                             >
-                              <Pencil style={{ width: 12, height: 12 }} />
-                              编辑
+                              取消
                             </button>
                             <button
                               type="button"
-                              className="btn xs ghost"
-                              style={{ color: 'var(--danger)' }}
-                              onClick={async () => {
-                                await httpCloudProvider.adminDeleteDownload(item.id);
-                                onNotify(`已删除资源文件：${item.fileName}`);
-                                await refreshAll();
-                                onChanged();
-                              }}
+                              className="btn sm primary"
+                              disabled={editDlSaving}
+                              onClick={() => void handleSaveEditDownload(item.id)}
                             >
-                              <Trash2 style={{ width: 12, height: 12 }} />
+                              <Check style={{ width: 13, height: 13 }} />
+                              {editDlSaving ? '保存中…' : '保存修改'}
                             </button>
                           </div>
-                        )}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div key={item.id} className="dl-admin-item">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                          {coverImg ? (
+                            <div
+                              style={{
+                                position: 'relative',
+                                width: 46,
+                                height: 46,
+                                borderRadius: 9,
+                                overflow: 'hidden',
+                                border: '1px solid var(--line-2)',
+                                background: 'var(--panel)',
+                                flex: 'none',
+                              }}
+                            >
+                              <img
+                                src={httpCloudProvider.getDownloadImageUrl(coverImg)}
+                                alt={item.fileName}
+                                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                              />
+                              {(item.images?.length ?? 0) > 1 && (
+                                <span className="dl-cover-count">+{item.images!.length - 1}</span>
+                              )}
+                            </div>
+                          ) : (
+                            <div
+                              className="mono"
+                              style={{
+                                width: 46,
+                                height: 46,
+                                borderRadius: 9,
+                                background: 'var(--accent-soft)',
+                                color: 'var(--accent)',
+                                border:
+                                  '1px solid color-mix(in srgb, var(--accent) 32%, transparent)',
+                                display: 'grid',
+                                placeItems: 'center',
+                                fontSize: 10.5,
+                                fontWeight: 700,
+                                flex: 'none',
+                              }}
+                            >
+                              {extractExtLabel(item.fileName)}
+                            </div>
+                          )}
+
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 8,
+                                fontWeight: 700,
+                                fontSize: 13,
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <span className="mono">{item.fileName}</span>
+                              <span className="muted mono" style={{ fontSize: 11, fontWeight: 500 }}>
+                                {formatBytes(item.fileSize)} · 下载 {item.downloadsCount} 次
+                              </span>
+                            </div>
+                            {item.description && (
+                              <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                                {item.description}
+                              </div>
+                            )}
+                            {(itemLinks.length > 0 || (item.images?.length ?? 0) > 0) && (
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 5 }}>
+                                {itemLinks.map((lnk, idx) => (
+                                  <a
+                                    key={`${lnk.label}-${idx}`}
+                                    href={lnk.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="dl-link-pill"
+                                  >
+                                    <Link2 style={{ width: 11, height: 11 }} />
+                                    {lnk.label}
+                                    <ExternalLink style={{ width: 10, height: 10, opacity: 0.65 }} />
+                                  </a>
+                                ))}
+                                {(item.images?.length ?? 0) > 0 && (
+                                  <span className="chip" style={{ fontSize: 10.5 }}>
+                                    {item.images!.length} 张配图
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            className="btn xs"
+                            onClick={() => {
+                              setEditingDlId(item.id);
+                              setEditDlName(item.fileName);
+                              setEditDlDesc(item.description);
+                              setEditDlLinks(resolveDownloadLinks(item));
+                              setEditKeepImageSha256s((item.images ?? []).map((img) => img.sha256));
+                              setEditNewImages([]);
+                              setEditDlFile(null);
+                            }}
+                          >
+                            <Pencil style={{ width: 12, height: 12 }} />
+                            编辑
+                          </button>
+                          <button
+                            type="button"
+                            className="btn xs ghost"
+                            style={{ color: 'var(--danger)' }}
+                            onClick={async () => {
+                              await httpCloudProvider.adminDeleteDownload(item.id);
+                              onNotify(`已删除资源文件：${item.fileName}`);
+                              await refreshAll();
+                              onChanged();
+                            }}
+                          >
+                            <Trash2 style={{ width: 12, height: 12 }} />
+                          </button>
+                        </div>
                       </div>
                     );
                   })

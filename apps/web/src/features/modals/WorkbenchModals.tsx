@@ -3,7 +3,7 @@ import {
   Check,
   Download,
   ExternalLink,
-  Globe,
+  Link2,
   RotateCcw,
   ShieldCheck,
   Trash2,
@@ -169,41 +169,39 @@ export function DownloadsModal({
             items.map((item) => {
               const ext = extractFileExtLabel(item.fileName);
               const href = httpCloudProvider.getDownloadFileUrl(item);
-              const hasLinks = Boolean(item.websiteUrl || item.githubUrl);
-              const hasImages = Boolean(item.images && item.images.length > 0);
+              const links =
+                item.links && item.links.length > 0
+                  ? item.links
+                  : [
+                      ...(item.websiteUrl ? [{ label: '官网', url: item.websiteUrl }] : []),
+                      ...(item.githubUrl ? [{ label: 'GitHub', url: item.githubUrl }] : []),
+                    ];
+              const images = item.images ?? [];
+              const coverImg = images[0];
+              const extraImages = images.slice(1);
               return (
-                <div
-                  key={item.id}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                    padding: '12px 14px',
-                    borderRadius: 12,
-                    border: '1px solid var(--line)',
-                    background: 'var(--panel-2)',
-                  }}
-                >
+                <div key={item.id} className="dl-public-card">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <div
-                      className="mono"
-                      style={{
-                        minWidth: 44,
-                        height: 36,
-                        padding: '0 6px',
-                        borderRadius: 9,
-                        background: 'var(--accent-soft)',
-                        color: 'var(--accent)',
-                        border: '1px solid color-mix(in srgb, var(--accent) 32%, transparent)',
-                        display: 'grid',
-                        placeItems: 'center',
-                        fontSize: 10.5,
-                        fontWeight: 700,
-                        flex: 'none',
-                      }}
-                    >
-                      {ext}
-                    </div>
+                    {coverImg ? (
+                      <button
+                        type="button"
+                        className="dl-cover-btn"
+                        title="点击放大查看头图"
+                        onClick={() =>
+                          setLightboxUrl(httpCloudProvider.getDownloadImageUrl(coverImg))
+                        }
+                      >
+                        <img
+                          src={httpCloudProvider.getDownloadImageUrl(coverImg)}
+                          alt={item.fileName}
+                        />
+                        {extraImages.length > 0 && (
+                          <span className="dl-cover-count">+{extraImages.length}</span>
+                        )}
+                      </button>
+                    ) : (
+                      <div className="mono dl-ext-badge">{ext}</div>
+                    )}
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div
                         className="mono"
@@ -231,33 +229,29 @@ export function DownloadsModal({
                           {item.description}
                         </div>
                       )}
-                      {hasLinks && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
-                          {item.websiteUrl && (
+                      {links.length > 0 && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            marginTop: 6,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          {links.map((lnk, idx) => (
                             <a
-                              href={item.websiteUrl}
+                              key={`${lnk.label}-${idx}`}
+                              href={lnk.url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="btn xs ghost"
-                              style={{ textDecoration: 'none', padding: '2px 8px' }}
+                              className="dl-link-pill"
                             >
-                              <Globe style={{ width: 11, height: 11 }} />
-                              官网
+                              <Link2 style={{ width: 11, height: 11 }} />
+                              {lnk.label}
                               <ExternalLink style={{ width: 10, height: 10, opacity: 0.7 }} />
                             </a>
-                          )}
-                          {item.githubUrl && (
-                            <a
-                              href={item.githubUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="btn xs ghost"
-                              style={{ textDecoration: 'none', padding: '2px 8px' }}
-                            >
-                              GitHub
-                              <ExternalLink style={{ width: 10, height: 10, opacity: 0.7 }} />
-                            </a>
-                          )}
+                          ))}
                         </div>
                       )}
                     </div>
@@ -278,46 +272,19 @@ export function DownloadsModal({
                     </a>
                   </div>
 
-                  {hasImages && (
-                    <div
-                      style={{
-                        display: 'flex',
-                        gap: 8,
-                        flexWrap: 'wrap',
-                        paddingTop: 8,
-                        borderTop: '1px dashed var(--line)',
-                      }}
-                    >
-                      {item.images!.map((img) => {
+                  {extraImages.length > 0 && (
+                    <div className="dl-extra-imgs">
+                      {extraImages.map((img) => {
                         const imgUrl = httpCloudProvider.getDownloadImageUrl(img);
                         return (
                           <button
                             key={img.sha256}
                             type="button"
+                            className="dl-extra-thumb"
                             title="点击放大查看"
                             onClick={() => setLightboxUrl(imgUrl)}
-                            style={{
-                              width: 72,
-                              height: 72,
-                              padding: 0,
-                              borderRadius: 8,
-                              overflow: 'hidden',
-                              border: '1px solid var(--line-2)',
-                              background: 'var(--panel)',
-                              cursor: 'zoom-in',
-                              flex: 'none',
-                            }}
                           >
-                            <img
-                              src={imgUrl}
-                              alt={item.fileName}
-                              style={{
-                                width: '100%',
-                                height: '100%',
-                                objectFit: 'cover',
-                                display: 'block',
-                              }}
-                            />
+                            <img src={imgUrl} alt={item.fileName} />
                           </button>
                         );
                       })}
