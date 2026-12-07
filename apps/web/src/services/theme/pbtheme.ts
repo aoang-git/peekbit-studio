@@ -83,6 +83,9 @@ export interface PbThemeV1Package {
     nightBrightness: number;
     nightStartHour: number;
     nightEndHour: number;
+    offlineDimEnabled?: boolean;
+    offlineDimBrightness?: number;
+    offlineDimDelaySec?: number;
   };
   statusStyle: AppearanceConfig['agentStyle'];
   requiredActions: Array<{ key: string; requiredFeatures: number }>;
@@ -205,6 +208,9 @@ export function buildPbThemeV1(params: {
       nightBrightness: config.nightBrightness,
       nightStartHour: config.nightStartHour,
       nightEndHour: config.nightEndHour,
+      offlineDimEnabled: config.offlineDimEnabled,
+      offlineDimBrightness: config.offlineDimBrightness,
+      offlineDimDelaySec: config.offlineDimDelaySec,
     },
     statusStyle: config.agentStyle,
     requiredActions: [],
@@ -309,6 +315,9 @@ export function parsePbThemeV1(rawText: string): {
     nightBrightness: pkg.brightness?.nightBrightness ?? base.nightBrightness,
     nightStartHour: pkg.brightness?.nightStartHour ?? base.nightStartHour,
     nightEndHour: pkg.brightness?.nightEndHour ?? base.nightEndHour,
+    offlineDimEnabled: pkg.brightness?.offlineDimEnabled ?? base.offlineDimEnabled,
+    offlineDimBrightness: pkg.brightness?.offlineDimBrightness ?? base.offlineDimBrightness,
+    offlineDimDelaySec: pkg.brightness?.offlineDimDelaySec ?? base.offlineDimDelaySec,
     agentStyle: pkg.statusStyle ? { ...base.agentStyle, ...pkg.statusStyle } : base.agentStyle,
   };
 

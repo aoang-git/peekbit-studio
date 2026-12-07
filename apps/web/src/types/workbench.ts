@@ -91,6 +91,10 @@ export interface AppearanceConfig {
   nightBrightness: number; // 0..100
   nightStartHour: number; // 0..23
   nightEndHour: number; // 0..23（起止相同=关闭夜间降亮）
+  offlineDimSupported: boolean;
+  offlineDimEnabled: boolean;
+  offlineDimBrightness: number; // 0..100（0=息屏）
+  offlineDimDelaySec: number; // 10..3600
   nightPreview: boolean;
 
   // 0x58 / 0x59 Domain 1 表情外观与开机提示音
@@ -251,6 +255,10 @@ export function buildDefaultAppearance(now: Date = new Date()): AppearanceConfig
     nightBrightness: 20,
     nightStartHour: 0,
     nightEndHour: 0,
+    offlineDimSupported: true,
+    offlineDimEnabled: false,
+    offlineDimBrightness: 0,
+    offlineDimDelaySec: 30,
     nightPreview: false,
 
     faceFgHex: '#e7e7e8',

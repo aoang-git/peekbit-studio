@@ -154,6 +154,10 @@ export interface SyncAppearancePayload {
   nightBrightness: number;
   nightStartHour: number;
   nightEndHour: number;
+  offlineDimSupported?: boolean;
+  offlineDimEnabled?: boolean;
+  offlineDimBrightness?: number;
+  offlineDimDelaySec?: number;
   // 0x59 SET_FACE_EXT
   faceFgHex: string;
   faceEyeHex: string;
@@ -510,6 +514,13 @@ export class PeekBitClient {
           nightBrightness: config.nightBrightness,
           nightStartHour: config.nightStartHour,
           nightEndHour: config.nightEndHour,
+          ...(config.offlineDimSupported
+            ? {
+                offlineDimEnabled: config.offlineDimEnabled ?? false,
+                offlineDimBrightness: config.offlineDimBrightness ?? 0,
+                offlineDimDelaySec: config.offlineDimDelaySec ?? 30,
+              }
+            : {}),
         }),
         2500,
       );

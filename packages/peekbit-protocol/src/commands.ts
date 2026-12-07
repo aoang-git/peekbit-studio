@@ -124,7 +124,7 @@ export interface TagColorProfileData {
   generation: number;
 }
 
-/** 0x54 GET_BRIGHTNESS（12 B） */
+/** 0x54 GET_BRIGHTNESS（schema 1: 12 B；schema 2: 16 B） */
 export interface BrightnessConfig {
   schema: number;
   storageStatus: number;
@@ -133,8 +133,12 @@ export interface BrightnessConfig {
   nightStartHour: number; // 0..23
   nightEndHour: number; // 0..23（start == end 关闭夜间降亮）
   activeBrightness: number;
-  flags: number; // bit0=当前夜间时段, bit1=预览覆盖中
+  flags: number; // bit0=当前夜间时段, bit1=预览覆盖中, bit2=断联降亮中
   generation: number;
+  offlineDimSupported: boolean;
+  offlineDimEnabled: boolean;
+  offlineDimBrightness: number; // 0..100 (0=息屏)
+  offlineDimDelaySec: number; // 10..3600
 }
 
 /** 0x58 GET_FACE_EXT（15 B，Domain 1） */
@@ -703,14 +707,21 @@ export function buildSetTagColorProfilePayload(
   return buf;
 }
 
-/** 0x54 GET_BRIGHTNESS（12 B） */
+export const OFFLINE_DIM_DELAY_MIN_SEC = 10;
+export const OFFLINE_DIM_DELAY_MAX_SEC = 3600;
+export const OFFLINE_DIM_DELAY_DEFAULT_SEC = 30;
+
+/** 0x54 GET_BRIGHTNESS（schema 1: 12 B；schema 2: 16 B） */
 export function parseGetBrightnessResponse(data: Uint8Array): BrightnessConfig {
   if (data.length < 12) {
-    throw new Error(`GET_BRIGHTNESS 响应长度不足：${data.length} B（期望 12 B）`);
+    throw new Error(`GET_BRIGHTNESS 响应长度不足：${data.length} B（期望 >= 12 B）`);
   }
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const schema = view.getUint8(0);
+  const hasV2 = schema >= 2 && data.length >= 16;
+  const rawDelay = hasV2 ? view.getUint16(14, true) : OFFLINE_DIM_DELAY_DEFAULT_SEC;
   return {
-    schema: view.getUint8(0),
+    schema,
     storageStatus: view.getUint8(1),
     defaultBrightness: view.getUint8(2),
     nightBrightness: view.getUint8(3),
@@ -719,23 +730,55 @@ export function parseGetBrightnessResponse(data: Uint8Array): BrightnessConfig {
     activeBrightness: view.getUint8(6),
     flags: view.getUint8(7),
     generation: view.getUint32(8, true),
+    offlineDimSupported: hasV2,
+    offlineDimEnabled: hasV2 && view.getUint8(12) !== 0,
+    offlineDimBrightness: hasV2 ? Math.min(100, view.getUint8(13)) : 0,
+    offlineDimDelaySec: Math.max(
+      OFFLINE_DIM_DELAY_MIN_SEC,
+      Math.min(OFFLINE_DIM_DELAY_MAX_SEC, rawDelay),
+    ),
   };
 }
 
-/** 0x55 SET_BRIGHTNESS（5 B）：schema(1), default(1..100), night(0..100), start_hour(0..23), end_hour(0..23) */
+/**
+ * 0x55 SET_BRIGHTNESS：
+ * - schema 1（5 B）：schema(1), default(1..100), night(0..100), start_hour(0..23), end_hour(0..23)
+ * - schema 2（9 B）：追加 offline_enabled(0/1), offline_brightness(0..100), offline_delay_sec(u16 LE, 10..3600)
+ */
 export function buildSetBrightnessPayload(params: {
   defaultBrightness: number;
   nightBrightness: number;
   nightStartHour: number;
   nightEndHour: number;
+  offlineDimEnabled?: boolean;
+  offlineDimBrightness?: number;
+  offlineDimDelaySec?: number;
 }): Uint8Array {
-  return new Uint8Array([
-    1,
-    Math.max(1, Math.min(100, Math.round(params.defaultBrightness))),
-    Math.max(0, Math.min(100, Math.round(params.nightBrightness))),
-    Math.max(0, Math.min(23, Math.round(params.nightStartHour))),
-    Math.max(0, Math.min(23, Math.round(params.nightEndHour))),
-  ]);
+  const def = Math.max(1, Math.min(100, Math.round(params.defaultBrightness)));
+  const night = Math.max(0, Math.min(100, Math.round(params.nightBrightness)));
+  const start = Math.max(0, Math.min(23, Math.round(params.nightStartHour)));
+  const end = Math.max(0, Math.min(23, Math.round(params.nightEndHour)));
+  if (params.offlineDimEnabled !== undefined) {
+    const out = new Uint8Array(9);
+    const view = new DataView(out.buffer);
+    const delay = Math.max(
+      OFFLINE_DIM_DELAY_MIN_SEC,
+      Math.min(
+        OFFLINE_DIM_DELAY_MAX_SEC,
+        Math.round(params.offlineDimDelaySec ?? OFFLINE_DIM_DELAY_DEFAULT_SEC),
+      ),
+    );
+    out[0] = 2;
+    out[1] = def;
+    out[2] = night;
+    out[3] = start;
+    out[4] = end;
+    out[5] = params.offlineDimEnabled ? 1 : 0;
+    out[6] = Math.max(0, Math.min(100, Math.round(params.offlineDimBrightness ?? 0)));
+    view.setUint16(7, delay, true);
+    return out;
+  }
+  return new Uint8Array([1, def, night, start, end]);
 }
 
 /** 0x56 SET_BRIGHTNESS_PREVIEW（2 B）：enabled(0/1), brightness(0..100; enabled=0 须为 0) */

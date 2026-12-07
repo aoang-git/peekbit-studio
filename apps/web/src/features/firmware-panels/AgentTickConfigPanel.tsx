@@ -1163,6 +1163,101 @@ export function AgentTickConfigPanel({
                 </select>
               </div>
             )}
+
+            <div className="cfg-row" style={{ marginTop: 6 }}>
+              <span className="lb">断联自动降亮</span>
+              <label className="sw" style={{ marginLeft: 'auto' }}>
+                <input
+                  type="checkbox"
+                  checked={config.offlineDimEnabled}
+                  disabled={!config.offlineDimSupported}
+                  onChange={(e) =>
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      offlineDimEnabled: e.target.checked,
+                      offlineDimDelaySec:
+                        prev.offlineDimDelaySec >= 10 && prev.offlineDimDelaySec <= 3600
+                          ? prev.offlineDimDelaySec
+                          : 30,
+                    }))
+                  }
+                />
+                <span />
+              </label>
+            </div>
+
+            {!config.offlineDimSupported && (
+              <div className="cfg-note">
+                当前设备固件暂不支持断联自动降亮，请升级至新版固件后启用。
+              </div>
+            )}
+
+            {config.offlineDimSupported && config.offlineDimEnabled && (
+              <>
+                <div className="cfg-row">
+                  <label>断联亮度</label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={config.offlineDimBrightness}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      onChangeConfig((prev) => ({ ...prev, offlineDimBrightness: v }));
+                      onPreviewBrightness(v);
+                    }}
+                  />
+                  <span className="val">
+                    {config.offlineDimBrightness === 0
+                      ? '0% 息屏'
+                      : `${config.offlineDimBrightness}%`}
+                  </span>
+                </div>
+
+                <div className="cfg-row">
+                  <label>断联时长</label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 'auto' }}>
+                    {[15, 30, 60, 300].map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        className={`pill${config.offlineDimDelaySec === sec ? ' on' : ''}`}
+                        style={{ padding: '2px 6px', fontSize: 11 }}
+                        onClick={() =>
+                          onChangeConfig((prev) => ({ ...prev, offlineDimDelaySec: sec }))
+                        }
+                      >
+                        {sec < 60 ? `${sec}s` : `${sec / 60}m`}
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={10}
+                      max={3600}
+                      value={config.offlineDimDelaySec}
+                      style={{ width: 58, height: 26, textAlign: 'center' }}
+                      onChange={(e) => {
+                        const raw = Number(e.target.value);
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          offlineDimDelaySec: Number.isFinite(raw) ? raw : 10,
+                        }));
+                      }}
+                      onBlur={() =>
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          offlineDimDelaySec: Math.max(
+                            10,
+                            Math.min(3600, Math.round(prev.offlineDimDelaySec || 30)),
+                          ),
+                        }))
+                      }
+                    />
+                    <span className="val" style={{ width: 'auto' }}>秒</span>
+                  </div>
+                </div>
+              </>
+            )}
           </>
         )}
 

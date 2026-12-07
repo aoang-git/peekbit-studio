@@ -312,6 +312,18 @@ export function App() {
         ? brightness.nightStartHour
         : prev.nightStartHour,
       nightEndHour: brightness ? brightness.nightEndHour : prev.nightEndHour,
+      offlineDimSupported: brightness
+        ? brightness.offlineDimSupported
+        : prev.offlineDimSupported,
+      offlineDimEnabled: brightness
+        ? brightness.offlineDimEnabled
+        : prev.offlineDimEnabled,
+      offlineDimBrightness: brightness
+        ? brightness.offlineDimBrightness
+        : prev.offlineDimBrightness,
+      offlineDimDelaySec: brightness
+        ? brightness.offlineDimDelaySec
+        : prev.offlineDimDelaySec,
       faceFgHex: faceExt ? faceExt.faceFgHex : prev.faceFgHex,
       faceEyeHex: faceExt ? faceExt.faceEyeHex : prev.faceEyeHex,
       faceBadgeHex: faceExt ? faceExt.faceBadgeHex : prev.faceBadgeHex,
@@ -603,6 +615,13 @@ export function App() {
         nightBrightness: config.nightBrightness,
         nightStartHour: config.nightStartHour,
         nightEndHour: config.nightEndHour,
+        offlineDimSupported: config.offlineDimSupported,
+        offlineDimEnabled: config.offlineDimEnabled,
+        offlineDimBrightness: config.offlineDimBrightness,
+        offlineDimDelaySec: Math.max(
+          10,
+          Math.min(3600, Math.round(config.offlineDimDelaySec || 30)),
+        ),
         faceFgHex: config.faceFgHex,
         faceEyeHex: config.faceEyeHex,
         faceBadgeHex: config.faceBadgeHex,

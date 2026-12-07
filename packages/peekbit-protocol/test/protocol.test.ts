@@ -338,6 +338,46 @@ describe('BoardRegistry 与 UFS2 分片规则', () => {
     expect(briParsed.defaultBrightness).toBe(85);
     expect(briParsed.nightStartHour).toBe(22);
     expect(briParsed.nightEndHour).toBe(7);
+    expect(briParsed.offlineDimSupported).toBe(false);
+
+    // 0x55 SET_BRIGHTNESS schema 2: 9 B & 0x54 GET schema 2: 16 B
+    const briReqV2 = buildSetBrightnessPayload({
+      defaultBrightness: 85,
+      nightBrightness: 15,
+      nightStartHour: 22,
+      nightEndHour: 7,
+      offlineDimEnabled: true,
+      offlineDimBrightness: 0,
+      offlineDimDelaySec: 300,
+    });
+    expect(briReqV2).toEqual(new Uint8Array([2, 85, 15, 22, 7, 1, 0, 0x2c, 0x01]));
+    const briReqV2Clamp = buildSetBrightnessPayload({
+      defaultBrightness: 85,
+      nightBrightness: 15,
+      nightStartHour: 22,
+      nightEndHour: 7,
+      offlineDimEnabled: true,
+      offlineDimBrightness: 0,
+      offlineDimDelaySec: 3,
+    });
+    expect(briReqV2Clamp[7]).toBe(10);
+    expect(briReqV2Clamp[8]).toBe(0);
+    const briRespV2 = new Uint8Array(16);
+    briRespV2[0] = 2;
+    briRespV2[2] = 85;
+    briRespV2[3] = 15;
+    briRespV2[4] = 22;
+    briRespV2[5] = 7;
+    briRespV2[7] = 4;
+    briRespV2[12] = 1;
+    briRespV2[13] = 0;
+    briRespV2[14] = 0x2c;
+    briRespV2[15] = 0x01;
+    const briParsedV2 = parseGetBrightnessResponse(briRespV2);
+    expect(briParsedV2.offlineDimSupported).toBe(true);
+    expect(briParsedV2.offlineDimEnabled).toBe(true);
+    expect(briParsedV2.offlineDimBrightness).toBe(0);
+    expect(briParsedV2.offlineDimDelaySec).toBe(300);
 
     // 0x59 SET_FACE_EXT: 10 B & 0x58 GET: 15 B
     const faceReq = buildSetFaceExtPayload({
