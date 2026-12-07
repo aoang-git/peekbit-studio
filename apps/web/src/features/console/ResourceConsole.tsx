@@ -552,6 +552,7 @@ export function ResourceConsole({
               builtinFaces={builtinFaces}
               fontCharset={fontCharset}
               isConnected={isConnected}
+              panelOpen={drawerOpen}
               onChangeConfig={onChangeConfig}
               onPreviewBrightness={onPreviewBrightness}
               onPlayFaceWireId={onPlayFaceWireId}

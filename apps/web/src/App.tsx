@@ -99,7 +99,7 @@ function formatNowHhmmss(): string {
 
 export function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() =>
-    document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
+    document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
   );
   const [selectedBoard, setSelectedBoard] = useState<BoardManifest | null>(null);
   const [timeText, setTimeText] = useState<string>(() => formatNowHhmmss());

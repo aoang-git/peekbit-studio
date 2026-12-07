@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ChevronDown,
   Clock,
   Image as ImageIcon,
   ListVideo,
@@ -115,6 +116,7 @@ export interface FirmwareConfigPanelProps {
   builtinFaces: FaceCatalogItem[];
   fontCharset?: DeviceFontCharsetInfo | null;
   isConnected: boolean;
+  panelOpen?: boolean;
   onChangeConfig: (updater: (prev: AppearanceConfig) => AppearanceConfig) => void;
   onPreviewBrightness: (percent: number) => void;
   onPlayFaceWireId: (wireId: number, label?: string) => void;
@@ -133,6 +135,7 @@ export function AgentTickConfigPanel({
   builtinFaces,
   fontCharset = null,
   isConnected,
+  panelOpen = true,
   onChangeConfig,
   onPreviewBrightness,
   onPlayFaceWireId,
@@ -149,6 +152,15 @@ export function AgentTickConfigPanel({
     formatLocalDateTimeInput(new Date()),
   );
   const [syncingTime, setSyncingTime] = useState(false);
+  const [nightParamsOpen, setNightParamsOpen] = useState(false);
+  const [offlineDimParamsOpen, setOfflineDimParamsOpen] = useState(false);
+
+  useEffect(() => {
+    if (!panelOpen) {
+      setNightParamsOpen(false);
+      setOfflineDimParamsOpen(false);
+    }
+  }, [panelOpen]);
 
   const handleSyncSystemTime = async () => {
     setSyncingTime(true);
@@ -1091,151 +1103,245 @@ export function AgentTickConfigPanel({
             </div>
 
             <div className="cfg-row">
-              <label>夜间亮度</label>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={config.nightBrightness}
-                onChange={(e) =>
-                  onChangeConfig((prev) => ({
-                    ...prev,
-                    nightBrightness: Number(e.target.value),
-                  }))
-                }
-              />
-              <span className="val">{config.nightBrightness}%</span>
+              <span className="lb">夜间降低亮度</span>
+              <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  onClick={() => setNightParamsOpen((v) => !v)}
+                  aria-expanded={nightParamsOpen}
+                  title={nightParamsOpen ? '收起夜间亮度参数' : '展开夜间亮度参数'}
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: 6,
+                    border: '1px solid var(--line-2)',
+                    background: nightParamsOpen ? 'var(--panel-3)' : 'transparent',
+                    color: 'var(--text-2)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  <ChevronDown
+                    style={{
+                      width: 14,
+                      height: 14,
+                      transform: nightParamsOpen ? 'rotate(180deg)' : 'none',
+                      transition: 'transform 0.18s ease',
+                    }}
+                  />
+                </button>
+                <label className="sw">
+                  <input
+                    type="checkbox"
+                    checked={nightEnabled}
+                    onChange={(e) =>
+                      onChangeConfig((prev) => ({
+                        ...prev,
+                        nightStartHour: e.target.checked ? 22 : 0,
+                        nightEndHour: e.target.checked ? 7 : 0,
+                      }))
+                    }
+                  />
+                  <span />
+                </label>
+              </div>
             </div>
 
-            <div className="cfg-row">
-              <span className="lb">夜间降亮</span>
-              <label className="sw" style={{ marginLeft: 'auto' }}>
-                <input
-                  type="checkbox"
-                  checked={nightEnabled}
-                  onChange={(e) =>
-                    onChangeConfig((prev) => ({
-                      ...prev,
-                      nightStartHour: e.target.checked ? 22 : 0,
-                      nightEndHour: e.target.checked ? 7 : 0,
-                    }))
-                  }
-                />
-                <span />
-              </label>
-            </div>
+            {nightParamsOpen && (
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  background: 'var(--panel-3)',
+                  border: '1px solid var(--line)',
+                }}
+              >
+                <div className="cfg-row">
+                  <label>夜间亮度</label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={config.nightBrightness}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      onChangeConfig((prev) => ({
+                        ...prev,
+                        nightBrightness: v,
+                      }));
+                      onPreviewBrightness(v);
+                    }}
+                  />
+                  <span className="val">{config.nightBrightness}%</span>
+                </div>
 
-            {nightEnabled && (
-              <div className="cfg-row">
-                <span className="lb">整点时段</span>
-                <select
-                  value={config.nightStartHour}
-                  style={{ height: 26, width: 64 }}
-                  onChange={(e) =>
-                    onChangeConfig((prev) => ({
-                      ...prev,
-                      nightStartHour: Number(e.target.value),
-                    }))
-                  }
-                >
-                  {Array.from({ length: 24 }, (_, h) => (
-                    <option key={h} value={h}>
-                      {String(h).padStart(2, '0')}:00
-                    </option>
-                  ))}
-                </select>
-                <span>→</span>
-                <select
-                  value={config.nightEndHour}
-                  style={{ height: 26, width: 64 }}
-                  onChange={(e) =>
-                    onChangeConfig((prev) => ({
-                      ...prev,
-                      nightEndHour: Number(e.target.value),
-                    }))
-                  }
-                >
-                  {Array.from({ length: 24 }, (_, h) => (
-                    <option key={h} value={h}>
-                      {String(h).padStart(2, '0')}:00
-                    </option>
-                  ))}
-                </select>
+                <div className="cfg-row" style={{ gap: 6 }}>
+                  <span className="lb" style={{ minWidth: 'auto', flexShrink: 0, whiteSpace: 'nowrap' }}>
+                    整点时段
+                  </span>
+                  <div
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 4,
+                    }}
+                  >
+                    <select
+                      value={config.nightStartHour}
+                      style={{ height: 26, flex: 1, minWidth: 0, padding: '0 4px', fontSize: 12 }}
+                      onChange={(e) =>
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          nightStartHour: Number(e.target.value),
+                        }))
+                      }
+                    >
+                      {Array.from({ length: 24 }, (_, h) => (
+                        <option key={h} value={h}>
+                          {String(h).padStart(2, '0')}:00
+                        </option>
+                      ))}
+                    </select>
+                    <span style={{ flexShrink: 0, fontSize: 11 }}>→</span>
+                    <select
+                      value={config.nightEndHour}
+                      style={{ height: 26, flex: 1, minWidth: 0, padding: '0 4px', fontSize: 12 }}
+                      onChange={(e) =>
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          nightEndHour: Number(e.target.value),
+                        }))
+                      }
+                    >
+                      {Array.from({ length: 24 }, (_, h) => (
+                        <option key={h} value={h}>
+                          {String(h).padStart(2, '0')}:00
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
               </div>
             )}
 
-            <div className="cfg-row" style={{ marginTop: 6 }}>
-              <span className="lb">断联自动降亮</span>
-              <label className="sw" style={{ marginLeft: 'auto' }}>
-                <input
-                  type="checkbox"
-                  checked={config.offlineDimEnabled}
+            <div className="cfg-row">
+              <span className="lb">断联降低亮度</span>
+              <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
                   disabled={!config.offlineDimSupported}
-                  onChange={(e) =>
-                    onChangeConfig((prev) => ({
-                      ...prev,
-                      offlineDimEnabled: e.target.checked,
-                      offlineDimDelaySec:
-                        prev.offlineDimDelaySec >= 10 && prev.offlineDimDelaySec <= 3600
-                          ? prev.offlineDimDelaySec
-                          : 30,
-                    }))
-                  }
-                />
-                <span />
-              </label>
+                  onClick={() => setOfflineDimParamsOpen((v) => !v)}
+                  aria-expanded={offlineDimParamsOpen}
+                  title={offlineDimParamsOpen ? '收起断联降亮参数' : '展开断联降亮参数'}
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: 6,
+                    border: '1px solid var(--line-2)',
+                    background: offlineDimParamsOpen ? 'var(--panel-3)' : 'transparent',
+                    color: 'var(--text-2)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: config.offlineDimSupported ? 'pointer' : 'not-allowed',
+                    opacity: config.offlineDimSupported ? 1 : 0.45,
+                    padding: 0,
+                  }}
+                >
+                  <ChevronDown
+                    style={{
+                      width: 14,
+                      height: 14,
+                      transform: offlineDimParamsOpen ? 'rotate(180deg)' : 'none',
+                      transition: 'transform 0.18s ease',
+                    }}
+                  />
+                </button>
+                <label className="sw">
+                  <input
+                    type="checkbox"
+                    checked={config.offlineDimEnabled}
+                    disabled={!config.offlineDimSupported}
+                    onChange={(e) =>
+                      onChangeConfig((prev) => ({
+                        ...prev,
+                        offlineDimEnabled: e.target.checked,
+                        offlineDimDelaySec:
+                          prev.offlineDimDelaySec >= 10 && prev.offlineDimDelaySec <= 3600
+                            ? prev.offlineDimDelaySec
+                            : 30,
+                      }))
+                    }
+                  />
+                  <span />
+                </label>
+              </div>
             </div>
 
             {!config.offlineDimSupported && (
               <div className="cfg-note">
-                当前设备固件暂不支持断联自动降亮，请升级至新版固件后启用。
+                当前设备固件暂不支持断联降低亮度，请升级至新版固件后启用。
               </div>
             )}
 
-            {config.offlineDimSupported && config.offlineDimEnabled && (
-              <>
-                <div className="cfg-row">
-                  <label>断联亮度</label>
+            {config.offlineDimSupported && offlineDimParamsOpen && (
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  background: 'var(--panel-3)',
+                  border: '1px solid var(--line)',
+                  minWidth: 0,
+                }}
+              >
+                <div className="cfg-row" style={{ gap: 6 }}>
+                  <label style={{ minWidth: 'auto', flexShrink: 0, whiteSpace: 'nowrap' }}>
+                    断联亮度
+                  </label>
                   <input
                     type="range"
                     min={0}
                     max={100}
                     value={config.offlineDimBrightness}
+                    style={{ minWidth: 0 }}
                     onChange={(e) => {
                       const v = Number(e.target.value);
                       onChangeConfig((prev) => ({ ...prev, offlineDimBrightness: v }));
                       onPreviewBrightness(v);
                     }}
                   />
-                  <span className="val">
+                  <span
+                    className="val"
+                    style={{ minWidth: 'auto', flexShrink: 0, whiteSpace: 'nowrap' }}
+                  >
                     {config.offlineDimBrightness === 0
                       ? '0% 息屏'
                       : `${config.offlineDimBrightness}%`}
                   </span>
                 </div>
 
-                <div className="cfg-row">
-                  <label>断联时长</label>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 'auto' }}>
-                    {[15, 30, 60, 300].map((sec) => (
-                      <button
-                        key={sec}
-                        type="button"
-                        className={`pill${config.offlineDimDelaySec === sec ? ' on' : ''}`}
-                        style={{ padding: '2px 6px', fontSize: 11 }}
-                        onClick={() =>
-                          onChangeConfig((prev) => ({ ...prev, offlineDimDelaySec: sec }))
-                        }
-                      >
-                        {sec < 60 ? `${sec}s` : `${sec / 60}m`}
-                      </button>
-                    ))}
+                <div className="cfg-row" style={{ gap: 6 }}>
+                  <label style={{ minWidth: 'auto', flexShrink: 0, whiteSpace: 'nowrap' }}>
+                    断联时长
+                  </label>
+                  <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
                     <input
                       type="number"
                       min={10}
                       max={3600}
                       value={config.offlineDimDelaySec}
-                      style={{ width: 58, height: 26, textAlign: 'center' }}
+                      style={{ width: 64, height: 26, textAlign: 'center', padding: '0 4px' }}
                       onChange={(e) => {
                         const raw = Number(e.target.value);
                         onChangeConfig((prev) => ({
@@ -1253,10 +1359,34 @@ export function AgentTickConfigPanel({
                         }))
                       }
                     />
-                    <span className="val" style={{ width: 'auto' }}>秒</span>
+                    <span className="val" style={{ width: 'auto', minWidth: 'auto', flexShrink: 0 }}>
+                      秒
+                    </span>
                   </div>
                 </div>
-              </>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  {[15, 30, 60, 300].map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      className={`pill${config.offlineDimDelaySec === sec ? ' on' : ''}`}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        padding: '3px 0',
+                        fontSize: 11,
+                        textAlign: 'center',
+                      }}
+                      onClick={() =>
+                        onChangeConfig((prev) => ({ ...prev, offlineDimDelaySec: sec }))
+                      }
+                    >
+                      {sec < 60 ? `${sec}s` : `${sec / 60}m`}
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
           </>
         )}
